@@ -1,5 +1,6 @@
 const FRAME_MESSAGES = ["open-in-new-tab", "exit-management", "navigation"];
 const CANT_FRAME = "Claude can't show the dashboard here, so it opens in your browser.";
+const OPEN_FAILED = "The link didn't open. Try again.";
 const SESSION_ENDED = "Your dashboard session ended.";
 const NO_VIEW = "There's no view for this tool.";
 const CANCELLED = "The request was cancelled, so there's nothing to show.";
@@ -101,8 +102,10 @@ function createView(bridge, doc) {
 
   async function openOutside(extra) {
     const found = await link(extra);
-    if (!found.error) await bridge.request("ui/open-link", { url: found.url }).catch(() => {});
-    return found;
+    if (found.error) return found;
+    // Host errors can include the one-time sign-in URL. Keep them out of the view.
+    const result = await bridge.request("ui/open-link", { url: found.url }).catch(() => ({ isError: true }));
+    return result?.isError ? { error: OPEN_FAILED, retryable: true } : {};
   }
 
   function showFrame(found) {
@@ -128,13 +131,17 @@ function createView(bridge, doc) {
   function showButton(note) {
     framedOrigin = null;
     const button = el("button", { type: "button" }, "Open in Anythink");
+    const status = el("p", { role: "status" }, note);
     button.addEventListener("click", async () => {
+      const hadFocus = doc.activeElement === button;
       button.disabled = true;
-      const found = await openOutside();
+      const result = await openOutside();
       button.disabled = false;
-      if (found.error) showMessage(found.error);
+      if (result.error && !result.retryable) return showMessage(result.error);
+      status.replaceChildren(result.error || note);
+      if (result.retryable && hadFocus && doc.hasFocus() && doc.activeElement === doc.body) button.focus();
     });
-    show(el("div", { class: "panel" }, button, el("p", {}, note)));
+    show(el("div", { class: "panel" }, button, status));
   }
 
   function showNotice(text) {
@@ -188,8 +195,10 @@ function createView(bridge, doc) {
       const message = acceptFrameMessage(event, framedOrigin);
       if (!message) return;
       if (message.type === "open-in-new-tab") {
-        const found = await openOutside({ path: message.path });
-        if (found.error) showNotice(found.error);
+        const result = await openOutside({ path: message.path });
+        if (!framedOrigin) return;
+        if (result.error) showNotice(result.error);
+        else if (notice) notice.hidden = true;
       }
       if (message.type === "exit-management") showButton(SESSION_ENDED);
     },
