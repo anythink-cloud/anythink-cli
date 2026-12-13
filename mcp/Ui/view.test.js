@@ -27,7 +27,7 @@ const all = node => (typeof node === "string" ? [] : [node, ...node.children.fla
 const find = (root, tag) => all(root).find(n => n.tag === tag);
 const text = node => (typeof node === "string" ? node : node.children.map(text).join(" "));
 
-function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true } = {}) {
+function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, openLinkResult = {}, signedIn = true } = {}) {
   const sent = [];
   let deliver;
   let links = 0;
@@ -44,6 +44,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
       const link = { url: `${dashboard}/org/1/auth/transfer?transfer_token=t${links}`, origin: dashboard, target: "dashboard", signedIn };
       return { content: [{ type: "text", text: JSON.stringify(link) }] };
     }
+    if (msg.method === "ui/open-link") return openLinkResult;
     if (msg.method === "ui/request-display-mode") return { mode: msg.params.mode };
     return {};
   };
@@ -176,6 +177,30 @@ test("button click asks for a fresh link before opening", async () => {
   assert.deepStrictEqual(after[1].params, { url: `${dashboard}/org/1/auth/transfer?transfer_token=t2` });
 });
 
+test("a denied browser open lets the user retry with a fresh link without echoing the URL", async () => {
+  const errors = { "ui/open-link": "Denied: " + dashboard + "/auth/transfer?transfer_token=private" };
+  const { host, doc } = await shownView({ frameDomains: [], errors });
+  const button = find(doc.root, "button");
+  const original = text(doc.root);
+
+  await button.click();
+
+  assert.strictEqual(find(doc.root, "button"), button);
+  assert.strictEqual(button.disabled, false);
+  assert.match(text(doc.root), /didn't open.*try again/i);
+  assert.strictEqual(find(doc.root, "p").attributes.role, "status");
+  assert.doesNotMatch(text(doc.root), /transfer_token|private/);
+  assert.strictEqual(host.methods().filter(m => m === "ui/open-link").length, 1);
+
+  delete errors["ui/open-link"];
+  await button.click();
+  assert.strictEqual(text(doc.root), original);
+  assert.deepStrictEqual(host.sent.filter(m => m.method === "ui/open-link").map(m => m.params.url), [
+    `${dashboard}/org/1/auth/transfer?transfer_token=t2`,
+    `${dashboard}/org/1/auth/transfer?transfer_token=t3`,
+  ]);
+});
+
 test("button shows the message when a fresh link can't be made", async () => {
   const { host, doc } = await shownView({ frameDomains: [], failOpen: "This connection covers one project only.", failFrom: 2 });
 
@@ -184,6 +209,24 @@ test("button shows the message when a fresh link can't be made", async () => {
   assert.notStrictEqual(host.methods().at(-1), "ui/open-link");
   assert.strictEqual(find(doc.root, "button"), undefined);
   assert.strictEqual(text(doc.root).trim(), "This connection covers one project only.");
+});
+
+test("a denied open restores keyboard focus only if the user stayed in the view", async () => {
+  for (const stayed of [true, false]) {
+    const { doc } = await shownView({ frameDomains: [], errors: { "ui/open-link": "Denied" } });
+    const button = find(doc.root, "button");
+    doc.hasFocus = () => stayed;
+    doc.body = {};
+    doc.activeElement = button;
+    button.focus = () => { doc.activeElement = button; };
+
+    const opening = button.click();
+    assert.ok(button.disabled);
+    doc.activeElement = doc.body; // Disabling a focused button blurs it.
+    await opening;
+
+    assert.strictEqual(doc.activeElement, stayed ? button : doc.body);
+  }
 });
 
 test("open-in-new-tab asks ui_open for that path in the same project, then opens it", async () => {
@@ -197,6 +240,26 @@ test("open-in-new-tab asks ui_open for that path in the same project, then opens
   assert.deepStrictEqual(after[0].params.arguments, { tool: "data_list", arguments: { entity: "orders", project: "p1" }, path: "/org/1/workflows/9" });
 });
 
+test("a failed open-link result keeps the dashboard and clears its notice after a successful retry", async () => {
+  const openLinkResult = { isError: true };
+  const { doc, view } = await shownView({ openLinkResult });
+  const frame = find(doc.root, "iframe");
+  const event = { origin: dashboard, data: { type: "open-in-new-tab", path: "/org/1/workflows/9" } };
+
+  await view.frameMessage(event);
+
+  const notice = all(doc.root).find(n => n.attributes.role === "status");
+  assert.ok(notice);
+  assert.match(text(notice), /didn't open.*try again/i);
+  assert.strictEqual(notice.hidden, false);
+  assert.strictEqual(find(doc.root, "iframe"), frame);
+
+  openLinkResult.isError = false;
+  await view.frameMessage(event);
+  assert.strictEqual(notice.hidden, true);
+  assert.strictEqual(find(doc.root, "iframe"), frame);
+});
+
 test("frame messages from another origin do nothing", async () => {
   const { host, doc, view } = await shownView();
   const before = host.sent.length;
@@ -207,6 +270,14 @@ test("frame messages from another origin do nothing", async () => {
 
   assert.strictEqual(host.sent.length, before);
   assert.ok(find(doc.root, "iframe"));
+});
+
+test("a late browser refusal leaves the ended session alone", async () => {
+  const { doc, view } = await shownView({ errors: { "ui/open-link": "Denied" } });
+  const opening = view.frameMessage({ origin: dashboard, data: { type: "open-in-new-tab", path: "/org/1/x" } });
+  await view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
+  await opening;
+  assert.strictEqual(text(doc.root), "Open in Anythink Your dashboard session ended.");
 });
 
 test("exit-management replaces the frame with the button", async () => {
