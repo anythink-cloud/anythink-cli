@@ -662,7 +662,13 @@ public class AnythinkClient : HttpApiClient, IImportTarget
         if (!r.IsSuccessStatusCode) return null;
         var raw = await r.Content.ReadAsStringAsync();
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        try { return JsonSerializer.Deserialize<LoginResponse>(raw, JsonOpts); }
+        try
+        {
+            var response = JsonSerializer.Deserialize<LoginResponse>(raw, JsonOpts);
+            return response is null || string.IsNullOrWhiteSpace(response.AccessToken)
+                ? null
+                : response;
+        }
         catch (JsonException) { return null; }
     }
 

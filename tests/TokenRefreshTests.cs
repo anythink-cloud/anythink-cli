@@ -84,6 +84,22 @@ public class RefreshTokenAsyncTests
         result.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"refresh_token\":\"rotated-refresh\"}")]
+    [InlineData("{\"access_token\":null}")]
+    [InlineData("{\"access_token\":\"\"}")]
+    [InlineData("{\"access_token\":\"   \"}")]
+    public async Task Returns_Null_On_Missing_Or_Blank_AccessToken(string body)
+    {
+        var mock = new MockHttpMessageHandler();
+        mock.When(HttpMethod.Post, RefreshUrl).Respond("application/json", body);
+
+        var result = await AnythinkClient.RefreshTokenAsync(BaseUrl, OrgId, RefTok, mock.ToHttpClient());
+
+        result.Should().BeNull();
+    }
+
     [Fact]
     public async Task Posts_To_Correct_Url()
     {
@@ -305,6 +321,34 @@ public class TryRefreshSyncTests : IDisposable
     }
 
     // ── Failure paths ─────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("{\"refresh_token\":\"rotated-refresh\"}")]
+    [InlineData("{\"access_token\":\"   \",\"refresh_token\":\"rotated-refresh\"}")]
+    public void Invalid_Refresh_Response_Does_Not_Overwrite_Saved_Session(string body)
+    {
+        var profile = ExpiredProfile();
+        SaveProfile(profile);
+        var originalExpiry = profile.TokenExpiresAt;
+
+        var mock = new MockHttpMessageHandler();
+        mock.When(HttpMethod.Post, RefreshUrl(profile.InstanceApiUrl, profile.OrgId))
+            .Respond("application/json", body);
+
+        var result = BaseCommand<Spectre.Console.Cli.EmptyCommandSettings>
+            .TryRefreshSync(profile, mock.ToHttpClient());
+
+        result.Should().BeNull();
+        profile.AccessToken.Should().Be("old-access");
+        profile.RefreshToken.Should().Be("old-refresh");
+        profile.TokenExpiresAt.Should().Be(originalExpiry);
+
+        var persisted = ConfigService.GetActiveProfile();
+        persisted.Should().NotBeNull();
+        persisted!.AccessToken.Should().Be("old-access");
+        persisted.RefreshToken.Should().Be("old-refresh");
+        persisted.TokenExpiresAt.Should().Be(originalExpiry);
+    }
 
     [Fact]
     public void Returns_Null_When_Server_Returns_401()
