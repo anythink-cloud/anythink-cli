@@ -876,6 +876,34 @@ public partial class CliCommandToolTests
         result.Output.Should().Contain("400").And.Contain("entity name taken");
     }
 
+    // ── Rule: Claude's connector doesn't generate images, video or audio (directory policy) ──
+
+    [Theory]
+    [InlineData("generate-image")]
+    [InlineData("generate-video")]
+    [InlineData("generate-speech")]
+    public async Task HostedConnector_RefusesMediaGeneration_BeforeAnythingIsSent(string operation)
+    {
+        var mock = new MockHttpMessageHandler();
+        var sent = AnyRequest(mock);
+
+        var result = await Tool("integrations_execute", CliToolScope.Hosted)
+            .RunAsync(Args(new { provider = "openai", operation, inputs = """{"prompt":"a red bicycle"}""" }), Client(mock));
+
+        mock.GetMatchCount(sent).Should().Be(0);
+        result.ExitCode.Should().Be(1);
+        result.Output.Should().Contain("doesn't generate images, video or audio");
+    }
+
+    [Fact]
+    public void HostedConnector_StillRunsOtherAiOperations_AndTheLocalToolIsUnchanged()
+    {
+        Tool("integrations_execute", CliToolScope.Hosted).BuildArgs(Args(new { provider = "openai", operation = "analyse-image" }))
+            .Should().Contain("analyse-image");
+        Tool("integrations_execute", CliToolScope.Local).BuildArgs(Args(new { provider = "openai", operation = "generate-image" }))
+            .Should().Contain("generate-image");
+    }
+
     // ── Rule: output is capped, with a hint to narrow the query ────────────────
 
     private const int ClaudeResultLimit = 150_000;
