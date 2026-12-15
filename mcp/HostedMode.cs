@@ -120,7 +120,7 @@ public static class HostedMode
         var accountTools = hostedTools.Where(tool => tool.NeedsAccountAccess).Select(tool => tool.ProtocolTool.Name).ToHashSet();
 
         var mcpServer = builder.Services
-            .AddMcpServer(server => server.ServerInfo = new() { Name = "anythink", Version = "1.0.0" })
+            .AddMcpServer(server => ServerIdentity.Apply(server, new Uri(new Uri(options.PublicUrl), "/icon.png").ToString()))
             .WithTools<HostedTools>()
             .WithTools(hostedTools);
         if (options.Ui is not null)

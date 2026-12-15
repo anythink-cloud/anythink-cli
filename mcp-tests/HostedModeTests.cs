@@ -232,6 +232,16 @@ public class HostedModeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Initialize_IntroducesAnythink_WithItsOwnIconAndInstructions()
+    {
+        await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
+
+        mcpClient.ServerInfo.Title.Should().Be("Anythink");
+        mcpClient.ServerInfo.Icons.Should().ContainSingle().Which.Source.Should().Be("https://mcp.test/icon.png");
+        mcpClient.ServerInstructions.Should().Contain("projects_list");
+    }
+
+    [Fact]
     public async Task ToolsList_HostedMode_IsProjectDetailsAndTheRemoteCliTools_AllAnnotated()
     {
         await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
