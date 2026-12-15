@@ -22,7 +22,7 @@ public class McpUiRoutesTests
     [Fact]
     public void UiRoutesJson_MatchesTheTable()
     {
-        var file = JsonSerializer.Deserialize<List<JsonRow>>(File.ReadAllText("ui-routes.json"), new JsonSerializerOptions(JsonSerializerOptions.Default) { PropertyNameCaseInsensitive = true })!;
+        var file = JsonSerializer.Deserialize<List<JsonRow>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ui-routes.json")), new JsonSerializerOptions(JsonSerializerOptions.Default) { PropertyNameCaseInsensitive = true })!;
         file.ToDictionary(r => r.Template, r => r.Tools.Order().ToArray())
             .Should().BeEquivalentTo(McpUiRoutes.DashboardRows.ToDictionary(g => g.Key, g => g.Order().ToArray()));
     }

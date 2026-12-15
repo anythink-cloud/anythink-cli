@@ -326,6 +326,23 @@ public class HostedModeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CallTool_WithUi_CreateResultCarriesTheNewId_ReadsDont()
+    {
+        await RestartWithUiAsync(UiOn);
+        _mock.When(HttpMethod.Post, $"{UpstreamOrgUrl("42")}/entities/blog_posts/items").Respond("application/json", """{"id":5}""");
+        _mock.When(HttpMethod.Get, $"{UpstreamOrgUrl("42")}/entities/blog_posts/items*")
+            .Respond("application/json", """{"items":[{"id":1,"title":"Hello"}],"total_items":1,"total_pages":1,"has_next_page":false,"page":1,"page_size":20}""");
+        await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
+
+        var created = await mcpClient.CallToolAsync("data_create", new Dictionary<string, object?> { ["entity"] = "blog_posts", ["data"] = """{"title":"New"}""" });
+        var listed = await mcpClient.CallToolAsync("data_list", new Dictionary<string, object?> { ["entity"] = "blog_posts" });
+
+        created.IsError.Should().NotBe(true);
+        (created.Meta?["anythink/created_id"]?.GetValue<string>()).Should().Be("5");
+        listed.Meta?["anythink/created_id"].Should().BeNull();
+    }
+
+    [Fact]
     public async Task CallTool_WithoutUi_ResultNamesNoTool()
     {
         var token = ValidToken();
