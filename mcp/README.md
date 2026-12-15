@@ -175,7 +175,7 @@ commands that sign in, switch profiles, use the local machine (opening a browser
 or reading and writing local files), call arbitrary routes (`fetch`) or create API
 keys. Positional values can't contain `/`, `..`, `?` or `#` (free-text arguments such as
 search text and names excepted), every request is checked to stay under the project's
-API root, tool output is cut off at 200,000 characters, and an upstream error is reported
+API root, tool output is cut off at 100,000 characters (Claude takes about 150,000), and an upstream error is reported
 by status only. Tools run as the signed-in user, so their role in the project decides
 what each call can do.
 

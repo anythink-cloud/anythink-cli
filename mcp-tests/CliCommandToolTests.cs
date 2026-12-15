@@ -869,9 +869,11 @@ public partial class CliCommandToolTests
 
     // ── Rule: output is capped, with a hint to narrow the query ────────────────
 
+    private const int ClaudeResultLimit = 150_000;
+
     [Theory]
     [MemberData(nameof(RemoteScopes))]
-    public async Task Output_BeyondTheCap_IsCutOffWithAHint(CliToolScope scope)
+    public async Task Output_BeyondTheCap_IsCutOffWithAHint_InsideClaudesResultLimit(CliToolScope scope)
     {
         var items = string.Join(',', Enumerable.Range(1, 4000).Select(i => $$"""{"id":{{i}},"title":"{{new string('x', 100)}}"}"""));
         var mock = new MockHttpMessageHandler();
@@ -882,8 +884,8 @@ public partial class CliCommandToolTests
 
         result.ExitCode.Should().Be(0);
         result.Output.Should().EndWith("to see the rest.]");
-        result.Output.Length.Should().BeLessThan(CliRunner.MaxOutputCharacters + 300);
-        result.Output.Should().Contain("Output cut off at 200,000 characters");
+        result.Output.Length.Should().BeLessThan(ClaudeResultLimit);
+        result.Output.Should().Contain("Output cut off at 100,000 characters");
     }
 
     [Fact]
