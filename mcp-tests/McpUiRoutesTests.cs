@@ -20,6 +20,16 @@ public class McpUiRoutesTests
     }
 
     [Fact]
+    public void UiRoutesJson_MatchesTheTable()
+    {
+        var file = JsonSerializer.Deserialize<List<JsonRow>>(File.ReadAllText("ui-routes.json"), new JsonSerializerOptions(JsonSerializerOptions.Default) { PropertyNameCaseInsensitive = true })!;
+        file.ToDictionary(r => r.Template, r => r.Tools.Order().ToArray())
+            .Should().BeEquivalentTo(McpUiRoutes.DashboardRows.ToDictionary(g => g.Key, g => g.Order().ToArray()));
+    }
+
+    private record JsonRow(string Template, string[] Tools);
+
+    [Fact]
     public void EveryRoute_IsAHostedTool() =>
         McpUiRoutes.ToolNames.Should().OnlyContain(name => Hosted.ContainsKey(name));
 

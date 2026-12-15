@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using ModelContextProtocol.Protocol;
 
 namespace AnythinkMcp.Ui;
 
@@ -7,7 +9,7 @@ public enum UiTarget { Dashboard, Account }
 
 public sealed record UiRoute(UiTarget Target, string Template);
 
-public static class McpUiRoutes
+public static partial class McpUiRoutes
 {
     public const string ResourceUri = "ui://anythink/view";
 
@@ -39,6 +41,17 @@ public static class McpUiRoutes
     public static bool TryGet(string toolName, out UiRoute route) => Routes.TryGetValue(toolName, out route!);
 
     public static IEnumerable<string> ToolNames => Routes.Keys;
+
+    internal static IEnumerable<IGrouping<string, string>> DashboardRows =>
+        Routes.Where(r => r.Value.Target == UiTarget.Dashboard).GroupBy(r => r.Value.Template, r => r.Key);
+
+    internal static string? CreatedId(string tool, CallToolResult result) =>
+        result.IsError != true && TryGet(tool, out _) && tool.Split('_').Any(w => w is "create" or "add")
+            && result.Content.OfType<TextContentBlock>().Select(b => CreatedIdPattern().Match(b.Text)).FirstOrDefault(m => m.Success) is { } match
+            ? match.Groups[1].Value : null;
+
+    [GeneratedRegex(@"\(id: ([^)\s]+)\)")]
+    private static partial Regex CreatedIdPattern();
 
     public static JsonObject ToolMeta() => new() { ["ui"] = new JsonObject { ["resourceUri"] = ResourceUri } };
 
