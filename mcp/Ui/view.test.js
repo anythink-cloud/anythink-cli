@@ -20,7 +20,7 @@ function fakeDocument() {
     click() { return this.listeners.click(); },
   });
   const root = make("div");
-  return { root, documentElement: { clientWidth: 400 }, createElement: make, getElementById: id => (id === "root" ? root : null) };
+  return { root, hidden: false, documentElement: { clientWidth: 400 }, createElement: make, getElementById: id => (id === "root" ? root : null) };
 }
 
 const all = node => (typeof node === "string" ? [] : [node, ...node.children.flatMap(all)]);
@@ -531,8 +531,25 @@ test("ClaudeView_WindowSessionEnded_StopsAnswering", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
   await a.view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
-  const b = await shownView({ Channel });
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "ping", from: "peer" });
+  await settle();
 
+  assert.ok(!peer.received.some(m => m.kind === "pong"));
+  const b = await shownView({ Channel });
+  assert.ok(find(b.doc.root, "iframe"));
+});
+
+test("ClaudeView_WindowInHiddenTab_DoesNotAnswer", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  a.doc.hidden = true;
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "ping", from: "peer" });
+  await settle();
+
+  assert.ok(!peer.received.some(m => m.kind === "pong"));
+  const b = await shownView({ Channel });
   assert.ok(find(b.doc.root, "iframe"));
 });
 

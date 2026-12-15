@@ -132,7 +132,7 @@ function createView(bridge, doc, Channel) {
   if (channel) channel.onmessage = ({ data: m }) => {
     if (m.from === id) return;
     if (m.to === id && waits[m.kind]) return waits[m.kind](m);
-    if (!isWindow) return;
+    if (!isWindow || doc.hidden) return;
     if (m.kind === "ping") post({ kind: "pong", to: m.from });
     else if (m.kind === "take") showNote();
     else if (m.kind === "show" && m.to === id && m.url.startsWith(framedOrigin + "/")) {
