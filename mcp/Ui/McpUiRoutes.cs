@@ -46,8 +46,10 @@ public static partial class McpUiRoutes
         Routes.Where(r => r.Value.Target == UiTarget.Dashboard).GroupBy(r => r.Value.Template, r => r.Key);
 
     internal static string? CreatedId(string tool, CallToolResult result) =>
-        result.IsError != true && TryGet(tool, out _) && tool.Split('_').Any(w => w is "create" or "add")
-            && result.Content.OfType<TextContentBlock>().Select(b => CreatedIdPattern().Match(b.Text)).FirstOrDefault(m => m.Success) is { } match
+        CreatedId(tool, string.Concat(result.Content.OfType<TextContentBlock>().Select(b => b.Text)), result.IsError == true);
+
+    internal static string? CreatedId(string tool, string text, bool isError) =>
+        !isError && TryGet(tool, out _) && tool.Split('_').Any(w => w is "create" or "add") && CreatedIdPattern().Match(text) is { Success: true } match
             ? match.Groups[1].Value : null;
 
     [GeneratedRegex(@"\(id: ([^)\s]+)\)")]

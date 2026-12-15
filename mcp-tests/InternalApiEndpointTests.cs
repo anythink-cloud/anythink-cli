@@ -117,6 +117,27 @@ public class InternalApiEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ToolsCall_Create_ReturnsTheNewId()
+    {
+        _upstream.When(HttpMethod.Post, $"{ProjectApi}/org/42/entities/blog_posts/items").Respond("application/json", """{"id":5}""");
+
+        var body = await Body(await _client.SendAsync(ToolCall("data_create", arguments: """{"entity":"blog_posts","data":"{\"title\":\"New\"}"}""")));
+
+        body.GetProperty("created_id").GetString().Should().Be("5");
+    }
+
+    [Fact]
+    public async Task ToolsCall_Read_HasNoCreatedId()
+    {
+        _upstream.When($"{ProjectApi}/org/42/entities").Respond("application/json", """[{"name":"posts","table_name":"posts","fields":[]}]""");
+
+        var body = await Body(await _client.SendAsync(ToolCall("entities_list")));
+
+        body.TryGetProperty("created_id", out var id).Should().BeTrue();
+        id.ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task ToolsCall_ACommandThatFails_IsMarkedAsAnError()
     {
         _upstream.When($"{ProjectApi}/org/42/entities").Respond(HttpStatusCode.InternalServerError);
