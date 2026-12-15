@@ -6,6 +6,10 @@ const CANCELLED = "The request was cancelled, so there's nothing to show.";
 const SLOW = "The dashboard is taking too long to load here.";
 const INLINE_HEIGHT = 640;
 const COMPACT_HEIGHT = 160;
+const NOTE_HEIGHT = 48;
+const NOTE = "Shown in the Anythink window";
+const CHANNEL = "anythink-window";
+const HANDOVER_MS = 300;
 const NOTICE_MS = 5000;
 const LOAD_MS = 10000;
 
@@ -53,7 +57,7 @@ function createBridge(post, onMessage) {
   };
 }
 
-function createView(bridge, doc) {
+function createView(bridge, doc, Channel) {
   const root = doc.getElementById("root");
   let context = {};
   let call = {};
@@ -62,7 +66,12 @@ function createView(bridge, doc) {
   let notice = null;
   let reported = "";
   let loading = null;
-  let compact = false;
+  let cap = null;
+  let frame = null;
+  let isWindow = false;
+  const id = Math.random().toString(36).slice(2);
+  const channel = Channel && new Channel(CHANNEL);
+  const waits = {};
 
   const el = (tag, attrs, ...children) => {
     const node = doc.createElement(tag);
@@ -83,13 +92,13 @@ function createView(bridge, doc) {
 
   function fitHeight() {
     const dims = context.containerDimensions || {};
-    if (("height" in dims && !compact) || context.displayMode === "fullscreen") {
+    if (("height" in dims && !cap) || context.displayMode === "fullscreen") {
       root.style.height = "";
       reported = "";
       return;
     }
-    const cap = compact ? COMPACT_HEIGHT : INLINE_HEIGHT;
-    const size = { width: doc.documentElement.clientWidth, height: Math.min(dims.maxHeight ?? cap, cap) };
+    const limit = cap ?? INLINE_HEIGHT;
+    const size = { width: doc.documentElement.clientWidth, height: Math.min(dims.maxHeight ?? limit, limit) };
     root.style.height = size.height + "px";
     if (reported === JSON.stringify(size)) return;
     reported = JSON.stringify(size);
@@ -112,9 +121,47 @@ function createView(bridge, doc) {
     return found;
   }
 
+  const post = message => channel.postMessage({ ...message, from: id });
+
+  const expect = (kind, ms) => new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+    waits[kind] = message => { clearTimeout(timer); resolve(message); };
+  });
+
+  if (channel) channel.onmessage = ({ data: m }) => {
+    if (m.from === id) return;
+    if (m.to === id && waits[m.kind]) return waits[m.kind](m);
+    if (!isWindow) return;
+    if (m.kind === "ping") post({ kind: "pong", to: m.from });
+    else if (m.kind === "take") showNote();
+    else if (m.kind === "show" && m.to === id && m.url.startsWith(framedOrigin + "/")) {
+      frame.setAttribute("src", m.url);
+      post({ kind: "shown", to: m.from });
+    }
+  };
+
+  async function present(found) {
+    if (channel) {
+      if (context.displayMode === "fullscreen") post({ kind: "take" });
+      else {
+        const pong = expect("pong", HANDOVER_MS);
+        post({ kind: "ping" });
+        const peer = await pong;
+        if (peer) {
+          const shown = expect("shown", HANDOVER_MS);
+          post({ kind: "show", to: peer.from, url: found.url });
+          if (await shown) return showNote();
+        }
+      }
+    }
+    showFrame(found);
+  }
+
   function showFrame(found) {
     framedOrigin = found.origin;
-    compact = false;
+    cap = null;
+    isWindow = true;
     expand = el("button", { type: "button", class: "expand" }, "Expand");
     expand.addEventListener("click", async () => {
       const result = await bridge.request("ui/request-display-mode", { mode: "fullscreen" }).catch(() => ({ mode: context.displayMode }));
@@ -123,19 +170,19 @@ function createView(bridge, doc) {
       fitHeight();
     });
     showExpand();
-    show(
-      el("iframe", {
-        src: found.url,
-        title: "Anythink dashboard",
-        sandbox: "allow-scripts allow-same-origin allow-forms allow-popups",
-        referrerpolicy: "no-referrer",
-      }),
-      expand);
+    frame = el("iframe", {
+      src: found.url,
+      title: "Anythink dashboard",
+      sandbox: "allow-scripts allow-same-origin allow-forms allow-popups",
+      referrerpolicy: "no-referrer",
+    });
+    show(frame, expand);
   }
 
   function showButton(note) {
     framedOrigin = null;
-    compact = true;
+    isWindow = false;
+    cap = COMPACT_HEIGHT;
     const button = el("button", { type: "button" }, "Open in Anythink");
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -156,8 +203,16 @@ function createView(bridge, doc) {
 
   function showMessage(text) {
     framedOrigin = null;
-    compact = true;
+    isWindow = false;
+    cap = COMPACT_HEIGHT;
     show(el("div", { class: "panel" }, el("p", {}, text)));
+  }
+
+  function showNote() {
+    framedOrigin = null;
+    isWindow = false;
+    cap = NOTE_HEIGHT;
+    show(el("div", { class: "panel" }, el("p", {}, NOTE)));
   }
 
   return {
@@ -172,6 +227,7 @@ function createView(bridge, doc) {
         showExpand();
         fitHeight();
       });
+      bridge.on("ui/resource-teardown", () => { isWindow = false; });
       loading = setTimeout(() => {
         call.tool ??= context.toolInfo?.tool?.name;
         if (call.tool) showButton(SLOW);
@@ -192,7 +248,7 @@ function createView(bridge, doc) {
         call = { tool, arguments: args };
         const found = await link();
         const mode = chooseMode(found, init.hostCapabilities?.sandbox?.csp?.frameDomains);
-        if (mode === "frame") showFrame(found);
+        if (mode === "frame") await present(found);
         else if (mode === "button") showButton(CANT_FRAME);
         else showMessage(found.error);
       } catch (e) {
@@ -216,7 +272,7 @@ if (typeof module !== "undefined") module.exports = { chooseMode, acceptFrameMes
 if (typeof window !== "undefined" && window.parent !== window) {
   let receive;
   const bridge = createBridge(msg => window.parent.postMessage(msg, "*"), listener => { receive = listener; });
-  const view = createView(bridge, document);
+  const view = createView(bridge, document, window.BroadcastChannel);
   window.addEventListener("message", event => (event.source === window.parent ? receive(event.data) : view.frameMessage(event)));
   view.start();
 }

@@ -27,10 +27,10 @@ const all = node => (typeof node === "string" ? [] : [node, ...node.children.fla
 const find = (root, tag) => all(root).find(n => n.tag === tag);
 const text = node => (typeof node === "string" ? node : node.children.map(text).join(" "));
 
-function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true, unanswered = [] } = {}) {
+function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true, unanswered = [], firstLink = 1 } = {}) {
   const sent = [];
   let deliver;
-  let links = 0;
+  let links = firstLink - 1;
   const answer = msg => {
     if (msg.method === "ui/initialize")
       return {
@@ -62,7 +62,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
 async function shownView(options = {}) {
   const host = fakeHost(options);
   const doc = fakeDocument();
-  const view = createView(host.bridge, doc);
+  const view = createView(host.bridge, doc, options.Channel);
   const started = view.start();
   host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
   host.notify("ui/notifications/tool-result", options.toolResult || { content: [{ type: "text", text: "ok" }] });
@@ -442,4 +442,128 @@ test("a tool result that arrives after the time limit still shows the dashboard"
   host.notify("ui/notifications/tool-result", { content: [] });
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(find(doc.root, "iframe"));
+});
+
+function fakeChannels() {
+  const open = new Set();
+  return class {
+    constructor(name) { this.name = name; open.add(this); }
+    postMessage(data) {
+      const copy = structuredClone(data);
+      for (const peer of open) if (peer !== this && peer.name === this.name) setImmediate(() => open.has(peer) && peer.onmessage?.({ data: copy }));
+    }
+    close() { open.delete(this); }
+  };
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const transfer = n => `${dashboard}/org/1/auth/transfer?transfer_token=t${n}`;
+
+function listener(Channel) {
+  const peer = new Channel("anythink-window");
+  peer.received = [];
+  peer.onmessage = ({ data }) => peer.received.push(data);
+  return peer;
+}
+
+test("ClaudeView_NoWindowAnswers_BecomesTheWindow", async () => {
+  const Channel = fakeChannels();
+  const { doc } = await shownView({ Channel });
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "ping", from: "peer" });
+  await settle();
+
+  assert.ok(find(doc.root, "iframe"));
+  assert.strictEqual(peer.received.filter(m => m.kind === "pong" && m.to === "peer").length, 1);
+});
+
+test("ClaudeView_HandsOverToTheOpenWindow", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const b = await shownView({ Channel, firstLink: 2 });
+
+  assert.match(text(b.doc.root), /Shown in the Anythink window/);
+  assert.strictEqual(find(b.doc.root, "iframe"), undefined);
+  assert.strictEqual(find(a.doc.root, "iframe").attributes.src, transfer(2));
+  const opens = b.host.sent.filter(m => m.method === "tools/call");
+  assert.strictEqual(opens.length, 1);
+  assert.strictEqual(opens[0].params.name, "ui_open");
+  assert.ok(!b.host.methods().includes("ui/open-link"));
+});
+
+test("ClaudeView_HandOver_NoteIs48pxTall", async () => {
+  const Channel = fakeChannels();
+  await shownView({ Channel });
+  const b = await shownView({ Channel, context: { containerDimensions: { height: 500, width: 400 } } });
+
+  assert.strictEqual(b.doc.root.style.height, "48px");
+  assert.deepStrictEqual(sizeReports(b.host).at(-1), { width: 400, height: 48 });
+});
+
+test("ClaudeView_InThePane_TakesOverAsTheWindow", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const b = await shownView({ Channel, context: { displayMode: "fullscreen" } });
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "ping", from: "peer" });
+  await settle();
+
+  assert.ok(find(b.doc.root, "iframe"));
+  assert.strictEqual(find(a.doc.root, "iframe"), undefined);
+  assert.match(text(a.doc.root), /Shown in the Anythink window/);
+  assert.deepStrictEqual(peer.received.filter(m => m.kind === "pong").map(m => m.to), ["peer"]);
+
+  const c = await shownView({ Channel, firstLink: 3 });
+  assert.match(text(c.doc.root), /Shown in the Anythink window/);
+  assert.strictEqual(find(b.doc.root, "iframe").attributes.src, transfer(3));
+});
+
+test("ClaudeView_Teardown_StopsAnswering", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  a.host.notify("ui/resource-teardown", {});
+  const b = await shownView({ Channel });
+
+  assert.ok(find(b.doc.root, "iframe"));
+});
+
+test("ClaudeView_WindowSessionEnded_StopsAnswering", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  await a.view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
+  const b = await shownView({ Channel });
+
+  assert.ok(find(b.doc.root, "iframe"));
+});
+
+test("ClaudeView_ShowFromAnotherOrigin_Ignored", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const ping = listener(Channel);
+  ping.postMessage({ kind: "ping", from: "peer" });
+  await settle();
+  const windowId = ping.received.find(m => m.kind === "pong").from;
+  ping.postMessage({ kind: "show", to: windowId, from: "peer", url: "https://evil.example.com/x" });
+  await settle();
+
+  assert.strictEqual(find(a.doc.root, "iframe").attributes.src, transfer(1));
+  assert.ok(!ping.received.some(m => m.kind === "shown"));
+});
+
+test("ClaudeView_NoBroadcastChannel_OneWindowPerCall", async () => {
+  const a = await shownView();
+  const b = await shownView();
+
+  assert.ok(find(a.doc.root, "iframe"));
+  assert.ok(find(b.doc.root, "iframe"));
+});
+
+test("ClaudeView_ButtonMode_NeverPings", async () => {
+  const Channel = fakeChannels();
+  const peer = listener(Channel);
+  const { doc } = await shownView({ Channel, frameDomains: [] });
+  await settle();
+
+  assert.ok(find(doc.root, "button"));
+  assert.deepStrictEqual(peer.received, []);
 });
