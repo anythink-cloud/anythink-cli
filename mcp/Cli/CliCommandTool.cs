@@ -104,6 +104,8 @@ public sealed class CliCommandTool : McpServerTool
         var unknown = values.Keys.Except(_parameters.Select(p => p.Name)).ToList();
         if (unknown.Count > 0)
             throw new ArgumentException($"Unknown parameter: {string.Join(", ", unknown)}.");
+        if (CliToolPolicy.GeneratesMedia(_command, _scope, values))
+            throw new ArgumentException("This connector doesn't generate images, video or audio.");
 
         var args = new List<string>(_command.Path);
         var skipped = false;

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using AnythinkCli.Commands;
 
 namespace AnythinkMcp.Cli;
@@ -247,6 +248,12 @@ public static class CliToolPolicy
         !IsReadOnly(command, scope) && (ChargingCommands.Contains(command.Key) || (!AdditiveVerbs.Contains(command.Verb) && !AdditiveCommands.Contains(command.Key)));
 
     public static bool IsOpenWorld(CliCommand command) => OpenWorldVerbs.Contains(command.Verb);
+
+    // Claude's connector directory doesn't accept AI image, video or audio generation.
+    public static bool GeneratesMedia(CliCommand command, CliToolScope scope, IReadOnlyDictionary<string, JsonElement> values) =>
+        scope == CliToolScope.Hosted && command.Key == "integrations execute"
+        && values.TryGetValue("operation", out var operation)
+        && Regex.IsMatch(operation.ToString(), "^generate-(image|video|audio|speech|voice|music)", RegexOptions.IgnoreCase);
 
     private static bool Matches(string key, IEnumerable<string> prefixes) =>
         prefixes.Any(prefix => key == prefix || key.StartsWith(prefix + " ", StringComparison.Ordinal));
