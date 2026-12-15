@@ -29,7 +29,7 @@ const all = node => (typeof node === "string" ? [] : [node, ...node.children.fla
 const find = (root, tag) => all(root).find(n => n.tag === tag);
 const text = node => (typeof node === "string" ? node : node.children.map(text).join(" "));
 
-function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true, unanswered = [], firstLink = 1 } = {}) {
+function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true, unanswered = [], firstLink = 1, refusePath } = {}) {
   const sent = [];
   let deliver;
   let links = firstLink - 1;
@@ -41,6 +41,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
         hostContext: { displayMode: "inline", availableDisplayModes: displayModes, ...(toolName && { toolInfo: { tool: { name: toolName } } }), ...context },
       };
     if (msg.method === "tools/call") {
+      if (refusePath && msg.params.arguments.path) return { isError: true, content: [{ type: "text", text: "That page isn't available." }] };
       links++;
       if (failOpen && links >= failFrom) return { isError: true, content: [{ type: "text", text: failOpen }] };
       const link = { url: transfer(links), origin: dashboard, target: "dashboard", signedIn };
@@ -67,7 +68,7 @@ async function shownView(options = {}) {
   doc.hidden = options.hidden;
   const view = createView(host.bridge, doc, options.Channel);
   const started = view.start();
-  host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
+  host.notify("ui/notifications/tool-input", options.input ?? { arguments: { entity: "orders", project: "p1" } });
   host.notify("ui/notifications/tool-result", options.toolResult || { content: [{ type: "text", text: "ok" }] });
   await started;
   return { host, doc, view };
@@ -130,12 +131,13 @@ test("ignores messages from other origins, from \"null\", and of unknown types",
   assert.strictEqual(acceptFrameMessage(event(dashboard, { type: "exit-management" }), null), null);
 });
 
-test("navigation messages keep only a path that starts with /", () => {
+test("navigation's path comes from its url, only when the url is on the framed origin", () => {
   const event = data => ({ origin: dashboard, data });
-  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", path: "/org/1/entities/orders" }), dashboard), { type: "navigation", path: "/org/1/entities/orders" });
-  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", path: "https://evil.example.com/x" }), dashboard), { type: "navigation" });
-  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", path: 5 }), dashboard), { type: "navigation" });
-  assert.deepStrictEqual(acceptFrameMessage(event({ type: "exit-management", path: "/org/1/x" }), dashboard), { type: "exit-management" });
+  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", url: `${dashboard}/org/42/entities/orders?x=1#top` }), dashboard), { type: "navigation", path: "/org/42/entities/orders?x=1#top" });
+  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", url: "https://evil.example.com/org/42/x" }), dashboard), { type: "navigation" });
+  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", url: 5 }), dashboard), { type: "navigation" });
+  assert.deepStrictEqual(acceptFrameMessage(event({ type: "navigation", path: "/org/42/x" }), dashboard), { type: "navigation" });
+  assert.deepStrictEqual(acceptFrameMessage(event({ type: "exit-management", url: `${dashboard}/org/42/x` }), dashboard), { type: "exit-management" });
 });
 
 test("bridge pairs responses by id and ignores unknown ids", async () => {
@@ -463,11 +465,13 @@ test("a tool result that arrives after the time limit still shows the dashboard"
 function fakeChannels() {
   const open = new Set();
   return class {
+    static open = open;
     constructor(name) { this.name = name; open.add(this); }
     postMessage(data) {
       const copy = structuredClone(data);
       for (const peer of open) if (peer !== this && peer.name === this.name) setImmediate(() => peer.onmessage?.({ data: copy }));
     }
+    close() { open.delete(this); }
   };
 }
 
@@ -488,15 +492,19 @@ async function pinged(Channel) {
   return peer;
 }
 
-async function loaded(doc) {
-  find(doc.root, "iframe").listeners.load?.();
+const navigate = (view, path) => view.frameMessage({ origin: dashboard, data: { type: "navigation", url: dashboard + path } });
+const frameOf = ({ doc }) => find(doc.root, "iframe");
+
+async function loaded(shown, path = "/org/1/entities/orders") {
+  frameOf(shown).listeners.load?.();
+  await navigate(shown.view, path);
   await settle();
-  return find(doc.root, "iframe").contentWindow.posted;
+  return frameOf(shown).contentWindow.posted;
 }
 
 const plays = posted => posted.map(p => [p.message.type, p.message.tool ?? p.message.createdId ?? p.message.error]);
-const navigate = (view, path) => view.frameMessage({ origin: dashboard, data: { type: "navigation", path } });
 const withoutSender = ({ from, hidden, ...message }) => message;
+const opens = host => host.sent.filter(m => m.method === "tools/call").map(m => m.params.arguments);
 
 test("ClaudeView_CallsUiOpenOnToolInput", async () => {
   for (const Channel of [undefined, fakeChannels()]) {
@@ -513,10 +521,10 @@ test("ClaudeView_CallsUiOpenOnToolInput", async () => {
 });
 
 test("ClaudeView_Window_PostsPlayIntoFrame", async () => {
-  const { doc } = await shownView({ toolName: "data_create", toolResult: { content: [{ type: "text", text: "{}" }], _meta: { "anythink/created_id": "42" } } });
-  assert.deepStrictEqual(find(doc.root, "iframe").contentWindow.posted, []);
+  const shown = await shownView({ toolName: "data_create", toolResult: { content: [{ type: "text", text: "{}" }], _meta: { "anythink/created_id": "42" } } });
+  assert.deepStrictEqual(frameOf(shown).contentWindow.posted, []);
 
-  const posted = await loaded(doc);
+  const posted = await loaded(shown);
 
   const callId = posted[0]?.message.callId;
   assert.ok(callId);
@@ -526,10 +534,34 @@ test("ClaudeView_Window_PostsPlayIntoFrame", async () => {
   ]);
 });
 
-test("ClaudeView_Window_PostsFailedWhenTheCallFails", async () => {
-  const { doc } = await shownView({ toolResult: { isError: true, content: [{ type: "text", text: "Entity orders not found." }] } });
+test("ClaudeView_Window_PlaysOnlyOnceBreezeSaysItIsReady", async () => {
+  const Channel = fakeChannels();
+  const shown = await shownView({ Channel });
+  const frame = frameOf(shown);
+  const windowId = (await pinged(Channel)).received.find(m => m.kind === "pong").windowId;
 
-  const posted = await loaded(doc);
+  frame.listeners.load();
+  await settle();
+  assert.deepStrictEqual(frame.contentWindow.posted, []);
+
+  await shown.view.frameMessage({ origin: dashboard, data: { type: "navigation", url: "not a url" } });
+  assert.deepStrictEqual(plays(frame.contentWindow.posted), [["anythink-play", "data_list"], ["anythink-saved", undefined]]);
+
+  frame.listeners.load();
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "play", to: windowId, from: "peer", callId: "c2", tool: "workflows_get", input: {} });
+  peer.postMessage({ kind: "result", to: windowId, from: "peer", callId: "c2", ok: true });
+  await settle();
+  assert.strictEqual(frame.contentWindow.posted.length, 2);
+
+  await navigate(shown.view, "/org/1/workflows/5");
+  assert.deepStrictEqual(plays(frame.contentWindow.posted).slice(2), [["anythink-play", "workflows_get"], ["anythink-saved", undefined]]);
+});
+
+test("ClaudeView_Window_PostsFailedWhenTheCallFails", async () => {
+  const shown = await shownView({ toolResult: { isError: true, content: [{ type: "text", text: "Entity orders not found." }] } });
+
+  const posted = await loaded(shown);
 
   assert.deepStrictEqual(plays(posted), [["anythink-play", "data_list"], ["anythink-failed", "Entity orders not found."]]);
   assert.strictEqual(posted[1].message.callId, posted[0].message.callId);
@@ -539,28 +571,59 @@ test("ClaudeView_Window_PostsFailedWhenTheCallFails", async () => {
 test("ClaudeView_Window_PostsFailedWhenCancelled", async () => {
   const host = fakeHost();
   const doc = fakeDocument();
-  const started = createView(host.bridge, doc).start();
+  const view = createView(host.bridge, doc);
+  const started = view.start();
   host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
   await settle();
   host.notify("ui/notifications/tool-cancelled", { reason: "user" });
   await started;
 
-  const posted = await loaded(doc);
+  const posted = await loaded({ doc, view });
 
   assert.deepStrictEqual(plays(posted), [["anythink-play", "data_list"], ["anythink-failed", "The request was cancelled, so there's nothing to show."]]);
+});
+
+test("ClaudeView_Play_AlwaysCarriesAnInputObject", async () => {
+  const shown = await shownView({ toolName: "users_me", input: {} });
+
+  assert.deepStrictEqual((await loaded(shown))[0].message.input, {});
+});
+
+test("ClaudeView_Window_CredentialToolsPlayWithoutInput", async () => {
+  for (const tool of ["integrations_connect", "integrations_oauth_configure", "integrations_execute"]) {
+    const args = { integration: "stripe", api_key: "sk_test_x", project: "p1" };
+    const shown = await shownView({ toolName: tool, input: { arguments: args } });
+
+    const [first] = await loaded(shown);
+    assert.deepStrictEqual(first.message, { type: "anythink-play", callId: first.message.callId, tool, input: {} });
+    assert.deepStrictEqual(opens(shown.host)[0], { tool, arguments: args });
+  }
+});
+
+test("ClaudeView_HandOver_CredentialToolSendsNoInput", async () => {
+  const Channel = fakeChannels();
+  await shownView({ Channel });
+  const peer = listener(Channel);
+  await shownView({ Channel, toolName: "integrations_oauth_configure", input: { arguments: { client_secret: "s", project: "p1" } } });
+  await settle();
+
+  const play = peer.received.find(m => m.kind === "play");
+  assert.strictEqual(play?.tool, "integrations_oauth_configure");
+  assert.deepStrictEqual(play.input, {});
 });
 
 test("ClaudeView_NoWindowAnswers_BecomesTheWindow", async () => {
   const Channel = fakeChannels();
   const { doc, view } = await shownView({ Channel });
-  await navigate(view, "/org/1/entities/orders");
+  await navigate(view, "/org/42/entities/orders?x=1");
   const peer = await pinged(Channel);
 
   assert.ok(find(doc.root, "iframe"));
   const pongs = peer.received.filter(m => m.kind === "pong" && m.to === "peer");
   assert.strictEqual(pongs.length, 1);
   assert.strictEqual(pongs[0].windowId, pongs[0].from);
-  assert.strictEqual(pongs[0].path, "/org/1/entities/orders");
+  assert.strictEqual(pongs[0].path, "/org/42/entities/orders?x=1");
+  assert.strictEqual(pongs[0].project, "p1");
 });
 
 test("ClaudeView_HandsOverToTheOpenWindow", async () => {
@@ -581,11 +644,36 @@ test("ClaudeView_HandsOverToTheOpenWindow", async () => {
   assert.deepStrictEqual(play, { kind: "play", to: windowId, callId: play.callId, tool: "data_create", input: { entity: "orders", project: "p1" } });
   assert.deepStrictEqual(result, { kind: "result", to: windowId, callId: play.callId, ok: true, createdId: "7" });
 
-  assert.strictEqual(find(a.doc.root, "iframe").attributes.src, transfer(1));
-  const posted = await loaded(a.doc);
+  assert.strictEqual(frameOf(a).attributes.src, transfer(1));
+  const posted = await loaded(a);
   assert.deepStrictEqual(plays(posted), [["anythink-play", "data_list"], ["anythink-saved", undefined], ["anythink-play", "data_create"], ["anythink-saved", "7"]]);
   assert.ok(posted.every(p => p.origin === dashboard));
   assert.strictEqual(posted[2].message.callId, play.callId);
+});
+
+test("ClaudeView_OtherProject_OpensItsOwnWindow", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const b = await shownView({ Channel, input: { arguments: { entity: "orders", project: "p2" } } });
+  const c = await shownView({ Channel, input: { arguments: { entity: "orders" } } });
+  await settle();
+
+  for (const other of [b, c]) {
+    assert.ok(frameOf(other));
+    assert.strictEqual(opens(other.host).length, 1);
+    assert.strictEqual(opens(other.host)[0].path, undefined);
+  }
+  assert.ok(frameOf(a));
+  assert.deepStrictEqual(plays(await loaded(a)), [["anythink-play", "data_list"], ["anythink-saved", undefined]]);
+});
+
+test("ClaudeView_DefaultProject_HandsOverToADefaultProjectWindow", async () => {
+  const Channel = fakeChannels();
+  await shownView({ Channel, input: { arguments: { entity: "orders" } } });
+  const b = await shownView({ Channel, input: { arguments: { entity: "customers" } } });
+
+  assert.match(text(b.doc.root), /Shown in the Anythink window/);
+  assert.ok(!b.host.methods().includes("tools/call"));
 });
 
 test("ClaudeView_HandOver_FailedCallReachesTheWindow", async () => {
@@ -594,7 +682,7 @@ test("ClaudeView_HandOver_FailedCallReachesTheWindow", async () => {
   await shownView({ Channel, toolResult: { isError: true, content: [{ type: "text", text: "Entity orders not found." }] } });
   await settle();
 
-  const posted = await loaded(a.doc);
+  const posted = await loaded(a);
 
   assert.deepStrictEqual(plays(posted).slice(2), [["anythink-play", "data_list"], ["anythink-failed", "Entity orders not found."]]);
 });
@@ -611,13 +699,14 @@ test("ClaudeView_HandOver_NoteIs48pxTall", async () => {
 test("ClaudeView_InThePane_TakesOverAsTheWindow", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
-  await navigate(a.view, "/org/1/entities/orders");
+  await navigate(a.view, "/org/42/entities/orders?x=1");
   const b = await shownView({ Channel, context: { displayMode: "fullscreen" }, firstLink: 2 });
+  await settle();
   const peer = await pinged(Channel);
 
-  assert.strictEqual(b.host.sent.find(m => m.method === "tools/call").params.arguments.path, "/org/1/entities/orders");
-  assert.ok(find(b.doc.root, "iframe"));
-  assert.strictEqual(find(a.doc.root, "iframe"), undefined);
+  assert.deepStrictEqual(opens(b.host), [{ tool: "data_list", arguments: { entity: "orders", project: "p1" }, path: "/org/42/entities/orders?x=1" }]);
+  assert.ok(frameOf(b));
+  assert.strictEqual(frameOf(a), undefined);
   assert.match(text(a.doc.root), /Shown in the Anythink window/);
   assert.deepStrictEqual(peer.received.filter(m => m.kind === "pong").map(m => m.to), ["peer"]);
 
@@ -625,7 +714,33 @@ test("ClaudeView_InThePane_TakesOverAsTheWindow", async () => {
   await settle();
   assert.match(text(c.doc.root), /Shown in the Anythink window/);
   assert.ok(!c.host.methods().includes("tools/call"));
-  assert.deepStrictEqual(plays(await loaded(b.doc)).filter(([type]) => type === "anythink-play"), [["anythink-play", "data_list"], ["anythink-play", "workflows_get"]]);
+  assert.deepStrictEqual(plays(await loaded(b)).filter(([type]) => type === "anythink-play"), [["anythink-play", "data_list"], ["anythink-play", "workflows_get"]]);
+});
+
+test("ClaudeView_InThePane_RefusedPath_RetriesWithoutIt", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  await navigate(a.view, "/org/42/entities/orders");
+  const b = await shownView({ Channel, context: { displayMode: "fullscreen" }, refusePath: true });
+  await settle();
+
+  assert.deepStrictEqual(opens(b.host).map(o => o.path), ["/org/42/entities/orders", undefined]);
+  assert.ok(frameOf(b));
+  assert.strictEqual(frameOf(a), undefined);
+});
+
+test("ClaudeView_InThePane_CantFrame_LeavesTheWindowAlone", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const peer = listener(Channel);
+  const b = await shownView({ Channel, context: { displayMode: "fullscreen" }, signedIn: false });
+  await settle();
+
+  assert.ok(find(b.doc.root, "button"));
+  assert.ok(frameOf(a));
+  assert.ok(!peer.received.some(m => m.kind === "take"));
+  const again = await pinged(Channel);
+  assert.strictEqual(again.received.filter(m => m.kind === "pong").length, 1);
 });
 
 test("ClaudeView_InThePane_NoPathYet_OpensTheToolsPage", async () => {
@@ -633,7 +748,41 @@ test("ClaudeView_InThePane_NoPathYet_OpensTheToolsPage", async () => {
   await shownView({ Channel });
   const b = await shownView({ Channel, context: { displayMode: "fullscreen" } });
 
-  assert.deepStrictEqual(b.host.sent.find(m => m.method === "tools/call").params.arguments, { tool: "data_list", arguments: { entity: "orders", project: "p1" } });
+  assert.deepStrictEqual(opens(b.host), [{ tool: "data_list", arguments: { entity: "orders", project: "p1" } }]);
+});
+
+test("ClaudeView_NoteMovedIntoThePane_TakesOver", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  await navigate(a.view, "/org/42/entities/orders");
+  const b = await shownView({ Channel, toolName: "workflows_get", firstLink: 2 });
+  await settle();
+  assert.match(text(b.doc.root), /Shown in the Anythink window/);
+
+  b.host.notify("ui/notifications/host-context-changed", { displayMode: "fullscreen" });
+  await settle();
+
+  assert.deepStrictEqual(opens(b.host).map(o => o.path), ["/org/42/entities/orders"]);
+  assert.ok(frameOf(b));
+  assert.strictEqual(frameOf(a), undefined);
+  assert.deepStrictEqual(plays(await loaded(b)), [["anythink-play", "workflows_get"], ["anythink-saved", undefined]]);
+});
+
+test("ClaudeView_TakenWindow_ForwardsLaterResults", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const peer = await pinged(Channel);
+  const windowId = peer.received.find(m => m.kind === "pong").windowId;
+  peer.postMessage({ kind: "play", to: windowId, from: "x", callId: "x1", tool: "data_create", input: {} });
+  const b = await shownView({ Channel, context: { displayMode: "fullscreen" } });
+  await settle();
+  assert.strictEqual(frameOf(a), undefined);
+
+  peer.postMessage({ kind: "result", to: windowId, from: "x", callId: "x1", ok: true, createdId: "9" });
+  await settle();
+
+  const posted = await loaded(b);
+  assert.deepStrictEqual(posted.filter(p => p.message.callId === "x1").map(p => p.message), [{ type: "anythink-saved", callId: "x1", createdId: "9" }]);
 });
 
 test("ClaudeView_Teardown_StopsAnswering", async () => {
@@ -643,6 +792,16 @@ test("ClaudeView_Teardown_StopsAnswering", async () => {
   const b = await shownView({ Channel });
 
   assert.ok(find(b.doc.root, "iframe"));
+});
+
+test("ClaudeView_Teardown_ClosesTheChannel", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const before = Channel.open.size;
+
+  a.host.notify("ui/resource-teardown", {});
+
+  assert.strictEqual(Channel.open.size, before - 1);
 });
 
 test("ClaudeView_WindowSessionEnded_StopsAnswering", async () => {
@@ -675,21 +834,20 @@ test("ClaudeView_MessagesAddressedToAnotherWindow_Ignored", async () => {
     peer.postMessage({ kind, to: "someone-else", from: "peer", callId: "stray", tool: "secrets_create", input: { value: "x" }, ok: true });
   await settle();
 
-  const posted = await loaded(a.doc);
+  const posted = await loaded(a);
   assert.strictEqual(posted.length, 2);
   assert.ok(posted.every(p => p.message.callId === posted[0].message.callId && p.message.callId !== "stray"));
-  assert.ok(find(a.doc.root, "iframe"));
-  assert.ok(!peer.received.some(m => m.kind === "taken"));
+  assert.ok(frameOf(a));
 });
 
 test("ClaudeView_NoBroadcastChannel_OneWindowPerCall", async () => {
   const a = await shownView();
   const b = await shownView();
 
-  assert.ok(find(a.doc.root, "iframe"));
-  assert.ok(find(b.doc.root, "iframe"));
-  assert.deepStrictEqual(plays(await loaded(a.doc))[0], ["anythink-play", "data_list"]);
-  assert.deepStrictEqual(plays(await loaded(b.doc))[0], ["anythink-play", "data_list"]);
+  assert.ok(frameOf(a));
+  assert.ok(frameOf(b));
+  assert.deepStrictEqual(plays(await loaded(a))[0], ["anythink-play", "data_list"]);
+  assert.deepStrictEqual(plays(await loaded(b))[0], ["anythink-play", "data_list"]);
 });
 
 test("ClaudeView_ButtonMode_NeverPings", async () => {
@@ -709,19 +867,17 @@ test("ClaudeView_BackgroundTab_StillHandsOver", async () => {
   await settle();
 
   assert.match(text(b.doc.root), /Shown in the Anythink window/);
-  assert.deepStrictEqual(plays(await loaded(a.doc))[2], ["anythink-play", "workflows_get"]);
+  assert.deepStrictEqual(plays(await loaded(a))[2], ["anythink-play", "workflows_get"]);
 });
 
-test("ClaudeView_HandOver_WindowTakesTheNewCall", async () => {
+test("ClaudeView_HandOver_WindowKeepsItsOwnCallForNewTabs", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
-  await shownView({ Channel, toolName: "dashboards_data", firstLink: 2 });
+  await shownView({ Channel, toolName: "integrations_connect", firstLink: 2 });
   await settle();
   await a.view.frameMessage({ origin: dashboard, data: { type: "open-in-new-tab", path: "/org/1/x" } });
 
-  const open = a.host.sent.filter(m => m.method === "tools/call").at(-1);
-  assert.strictEqual(open.params.arguments.tool, "dashboards_data");
-  assert.strictEqual(open.params.arguments.path, "/org/1/x");
+  assert.deepStrictEqual(opens(a.host).at(-1), { tool: "data_list", arguments: { entity: "orders", project: "p1" }, path: "/org/1/x" });
 });
 
 test("ClaudeView_ChannelUnavailable_OneWindowPerCall", async () => {
