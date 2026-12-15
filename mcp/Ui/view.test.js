@@ -494,13 +494,91 @@ async function pinged(Channel) {
 
 const navigate = (view, path) => view.frameMessage({ origin: dashboard, data: { type: "navigation", url: dashboard + path } });
 const frameOf = ({ doc }) => find(doc.root, "iframe");
+const isHello = p => p.message.type === "anythink-hello";
+const postedTo = shown => frameOf(shown).contentWindow.posted.filter(p => !isHello(p));
+const hellos = shown => frameOf(shown).contentWindow.posted.filter(isHello);
 
 async function loaded(shown, path = "/org/1/entities/orders") {
   frameOf(shown).listeners.load?.();
   await navigate(shown.view, path);
   await settle();
-  return frameOf(shown).contentWindow.posted;
+  return postedTo(shown);
 }
+
+async function waitingWindow(t) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const host = fakeHost();
+  const doc = fakeDocument();
+  const view = createView(host.bridge, doc);
+  view.start();
+  host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
+  await settle();
+  return { host, doc, view };
+}
+
+test("ClaudeView_FrameReadyBeforeLoad_HelloGetsTheQueuedPlayThrough", async t => {
+  const shown = await waitingWindow(t);
+  await navigate(shown.view, "/org/1/entities/orders");
+  frameOf(shown).listeners.load();
+  shown.host.notify("ui/notifications/tool-result", { content: [], _meta: { "anythink/created_id": "5" } });
+  await settle();
+  assert.deepStrictEqual(plays(postedTo(shown)), [["anythink-play", "data_list"]]);
+
+  t.mock.timers.tick(300);
+  assert.deepStrictEqual(hellos(shown), [{ message: { type: "anythink-hello" }, origin: dashboard }]);
+  await navigate(shown.view, "/org/1/entities/orders");
+
+  assert.deepStrictEqual(frameOf(shown).contentWindow.posted.map(p => p.message.type), ["anythink-play", "anythink-hello", "anythink-saved"]);
+});
+
+test("ClaudeView_NothingQueued_NeverSaysHello", async t => {
+  const shown = await waitingWindow(t);
+  await navigate(shown.view, "/org/1/entities/orders");
+  frameOf(shown).listeners.load();
+  t.mock.timers.tick(900);
+  assert.strictEqual(hellos(shown).length, 0);
+
+  shown.host.notify("ui/notifications/tool-result", { content: [] });
+  await settle();
+  t.mock.timers.tick(300);
+  assert.strictEqual(hellos(shown).length, 1);
+});
+
+test("ClaudeView_Hello_StopsOnceReady", async t => {
+  const shown = await waitingWindow(t);
+  frameOf(shown).listeners.load();
+  t.mock.timers.tick(600);
+  assert.strictEqual(hellos(shown).length, 2);
+
+  await navigate(shown.view, "/org/1/entities/orders");
+  t.mock.timers.tick(900);
+
+  assert.strictEqual(hellos(shown).length, 2);
+  assert.deepStrictEqual(plays(postedTo(shown)), [["anythink-play", "data_list"]]);
+});
+
+test("ClaudeView_Hello_StopsOnTeardown", async t => {
+  const shown = await waitingWindow(t);
+  t.mock.timers.tick(300);
+  assert.strictEqual(hellos(shown).length, 1);
+
+  shown.host.notify("ui/resource-teardown", {});
+  t.mock.timers.tick(900);
+
+  assert.strictEqual(hellos(shown).length, 1);
+});
+
+test("ClaudeView_Hello_StopsWhenNoLongerTheWindow", async t => {
+  const shown = await waitingWindow(t);
+  const frame = frameOf(shown);
+  t.mock.timers.tick(300);
+  assert.strictEqual(frame.contentWindow.posted.filter(isHello).length, 1);
+
+  await shown.view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
+  t.mock.timers.tick(900);
+
+  assert.strictEqual(frame.contentWindow.posted.filter(isHello).length, 1);
+});
 
 const plays = posted => posted.map(p => [p.message.type, p.message.tool ?? p.message.createdId ?? p.message.error]);
 const withoutSender = ({ from, hidden, ...message }) => message;
@@ -522,7 +600,7 @@ test("ClaudeView_CallsUiOpenOnToolInput", async () => {
 
 test("ClaudeView_Window_PostsPlayIntoFrame", async () => {
   const shown = await shownView({ toolName: "data_create", toolResult: { content: [{ type: "text", text: "{}" }], _meta: { "anythink/created_id": "42" } } });
-  assert.deepStrictEqual(frameOf(shown).contentWindow.posted, []);
+  assert.deepStrictEqual(postedTo(shown), []);
 
   const posted = await loaded(shown);
 
@@ -542,20 +620,20 @@ test("ClaudeView_Window_PlaysOnlyOnceBreezeSaysItIsReady", async () => {
 
   frame.listeners.load();
   await settle();
-  assert.deepStrictEqual(frame.contentWindow.posted, []);
+  assert.deepStrictEqual(frame.contentWindow.posted.filter(p => !isHello(p)), []);
 
   await shown.view.frameMessage({ origin: dashboard, data: { type: "navigation", url: "not a url" } });
-  assert.deepStrictEqual(plays(frame.contentWindow.posted), [["anythink-play", "data_list"], ["anythink-saved", undefined]]);
+  assert.deepStrictEqual(plays(frame.contentWindow.posted.filter(p => !isHello(p))), [["anythink-play", "data_list"], ["anythink-saved", undefined]]);
 
   frame.listeners.load();
   const peer = listener(Channel);
   peer.postMessage({ kind: "play", to: windowId, from: "peer", callId: "c2", tool: "workflows_get", input: {} });
   peer.postMessage({ kind: "result", to: windowId, from: "peer", callId: "c2", ok: true });
   await settle();
-  assert.strictEqual(frame.contentWindow.posted.length, 2);
+  assert.strictEqual(frame.contentWindow.posted.filter(p => !isHello(p)).length, 2);
 
   await navigate(shown.view, "/org/1/workflows/5");
-  assert.deepStrictEqual(plays(frame.contentWindow.posted).slice(2), [["anythink-play", "workflows_get"], ["anythink-saved", undefined]]);
+  assert.deepStrictEqual(plays(frame.contentWindow.posted.filter(p => !isHello(p))).slice(2), [["anythink-play", "workflows_get"], ["anythink-saved", undefined]]);
 });
 
 test("ClaudeView_Window_PostsFailedWhenTheCallFails", async () => {

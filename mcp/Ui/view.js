@@ -83,6 +83,7 @@ function createView(bridge, doc, Channel) {
   let frame;
   let ready = false;
   let queue = [];
+  let hello = null;
   let frames;
   let ended;
   let relayTo = null;
@@ -151,7 +152,16 @@ function createView(bridge, doc, Channel) {
   const outcome = result => (result.isError ? { ok: false, error: result.content?.[0]?.text } : { ok: true, createdId: result._meta?.["anythink/created_id"] });
   const settled = (callId, o) => (o.ok ? { type: "anythink-saved", callId, createdId: o.createdId } : { type: "anythink-failed", callId, error: o.error });
   const playable = (tool, input) => (NO_INPUT.includes(tool) ? {} : input ?? {});
-  const flush = () => { while (ready && framedOrigin && queue.length) frame.contentWindow.postMessage(queue.shift(), framedOrigin); };
+  const quiet = () => {
+    clearInterval(hello);
+    hello = null;
+  };
+  const flush = () => {
+    while (ready && framedOrigin && queue.length) frame.contentWindow.postMessage(queue.shift(), framedOrigin);
+    if (ready || !queue.length) return quiet();
+    hello ??= setInterval(() => frame.contentWindow.postMessage({ type: "anythink-hello" }, framedOrigin), HANDOVER_MS);
+    hello.unref?.();
+  };
   const toFrame = message => {
     if (!framedOrigin) return;
     queue.push(message);
@@ -161,6 +171,7 @@ function createView(bridge, doc, Channel) {
   const unframe = () => {
     framedOrigin = null;
     queue = [];
+    quiet();
   };
 
   if (channel) channel.onmessage = ({ data: m }) => {
@@ -222,7 +233,10 @@ function createView(bridge, doc, Channel) {
       sandbox: "allow-scripts allow-same-origin allow-forms allow-popups",
       referrerpolicy: "no-referrer",
     });
-    frame.addEventListener("load", () => { ready = false; });
+    frame.addEventListener("load", () => {
+      ready = false;
+      flush();
+    });
     show(frame, expand);
   }
 
