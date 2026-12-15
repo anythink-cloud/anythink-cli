@@ -68,9 +68,9 @@ function createView(bridge, doc, Channel) {
   let loading = null;
   let cap = null;
   let frame = null;
-  let isWindow = false;
   const id = Math.random().toString(36).slice(2);
-  const channel = Channel && new Channel(CHANNEL);
+  let channel;
+  try { channel = Channel && new Channel(CHANNEL); } catch {}
   const waits = {};
 
   const el = (tag, attrs, ...children) => {
@@ -121,21 +121,20 @@ function createView(bridge, doc, Channel) {
     return found;
   }
 
-  const post = message => channel.postMessage({ ...message, from: id });
+  const post = message => channel.postMessage({ ...message, from: id, hidden: doc.hidden });
 
   const expect = (kind, ms) => new Promise(resolve => {
     const timer = setTimeout(() => resolve(null), ms);
-    timer.unref?.();
     waits[kind] = message => { clearTimeout(timer); resolve(message); };
   });
 
   if (channel) channel.onmessage = ({ data: m }) => {
-    if (m.from === id) return;
     if (m.to === id && waits[m.kind]) return waits[m.kind](m);
-    if (!isWindow || doc.hidden) return;
+    if (!framedOrigin || (doc.hidden && !m.hidden)) return;
     if (m.kind === "ping") post({ kind: "pong", to: m.from });
-    else if (m.kind === "take") showNote();
+    else if (m.kind === "take") showMessage(NOTE, NOTE_HEIGHT);
     else if (m.kind === "show" && m.to === id && m.url.startsWith(framedOrigin + "/")) {
+      call = m.call;
       frame.setAttribute("src", m.url);
       post({ kind: "shown", to: m.from });
     }
@@ -150,8 +149,8 @@ function createView(bridge, doc, Channel) {
         const peer = await pong;
         if (peer) {
           const shown = expect("shown", HANDOVER_MS);
-          post({ kind: "show", to: peer.from, url: found.url });
-          if (await shown) return showNote();
+          post({ kind: "show", to: peer.from, url: found.url, call });
+          if (await shown) return showMessage(NOTE, NOTE_HEIGHT);
         }
       }
     }
@@ -161,7 +160,6 @@ function createView(bridge, doc, Channel) {
   function showFrame(found) {
     framedOrigin = found.origin;
     cap = null;
-    isWindow = true;
     expand = el("button", { type: "button", class: "expand" }, "Expand");
     expand.addEventListener("click", async () => {
       const result = await bridge.request("ui/request-display-mode", { mode: "fullscreen" }).catch(() => ({ mode: context.displayMode }));
@@ -181,7 +179,6 @@ function createView(bridge, doc, Channel) {
 
   function showButton(note) {
     framedOrigin = null;
-    isWindow = false;
     cap = COMPACT_HEIGHT;
     const button = el("button", { type: "button" }, "Open in Anythink");
     button.addEventListener("click", async () => {
@@ -201,18 +198,10 @@ function createView(bridge, doc, Channel) {
     setTimeout(() => { shown.hidden = true; }, NOTICE_MS).unref?.();
   }
 
-  function showMessage(text) {
+  function showMessage(text, height = COMPACT_HEIGHT) {
     framedOrigin = null;
-    isWindow = false;
-    cap = COMPACT_HEIGHT;
-    show(el("div", { class: "panel" }, el("p", {}, text)));
-  }
-
-  function showNote() {
-    framedOrigin = null;
-    isWindow = false;
-    cap = NOTE_HEIGHT;
-    show(el("div", { class: "panel" }, el("p", {}, NOTE)));
+    cap = height;
+    show(el("div", { class: height === NOTE_HEIGHT ? "panel note" : "panel" }, el("p", {}, text)));
   }
 
   return {
@@ -227,7 +216,7 @@ function createView(bridge, doc, Channel) {
         showExpand();
         fitHeight();
       });
-      bridge.on("ui/resource-teardown", () => { isWindow = false; });
+      bridge.on("ui/resource-teardown", () => { framedOrigin = null; });
       loading = setTimeout(() => {
         call.tool ??= context.toolInfo?.tool?.name;
         if (call.tool) showButton(SLOW);

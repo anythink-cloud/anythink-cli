@@ -3,6 +3,7 @@ const assert = require("node:assert");
 const { chooseMode, acceptFrameMessage, createBridge, createView } = require("./view.js");
 
 const dashboard = "https://dash.example.com";
+const transfer = n => `${dashboard}/org/1/auth/transfer?transfer_token=t${n}`;
 
 function fakeDocument() {
   const make = tag => ({
@@ -20,7 +21,7 @@ function fakeDocument() {
     click() { return this.listeners.click(); },
   });
   const root = make("div");
-  return { root, hidden: false, documentElement: { clientWidth: 400 }, createElement: make, getElementById: id => (id === "root" ? root : null) };
+  return { root, documentElement: { clientWidth: 400 }, createElement: make, getElementById: id => (id === "root" ? root : null) };
 }
 
 const all = node => (typeof node === "string" ? [] : [node, ...node.children.flatMap(all)]);
@@ -41,7 +42,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
     if (msg.method === "tools/call") {
       links++;
       if (failOpen && links >= failFrom) return { isError: true, content: [{ type: "text", text: failOpen }] };
-      const link = { url: `${dashboard}/org/1/auth/transfer?transfer_token=t${links}`, origin: dashboard, target: "dashboard", signedIn };
+      const link = { url: transfer(links), origin: dashboard, target: "dashboard", signedIn };
       return { content: [{ type: "text", text: JSON.stringify(link) }] };
     }
     if (msg.method === "ui/request-display-mode") return { mode: msg.params.mode };
@@ -62,6 +63,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
 async function shownView(options = {}) {
   const host = fakeHost(options);
   const doc = fakeDocument();
+  doc.hidden = options.hidden;
   const view = createView(host.bridge, doc, options.Channel);
   const started = view.start();
   host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
@@ -450,14 +452,12 @@ function fakeChannels() {
     constructor(name) { this.name = name; open.add(this); }
     postMessage(data) {
       const copy = structuredClone(data);
-      for (const peer of open) if (peer !== this && peer.name === this.name) setImmediate(() => open.has(peer) && peer.onmessage?.({ data: copy }));
+      for (const peer of open) if (peer !== this && peer.name === this.name) setImmediate(() => peer.onmessage?.({ data: copy }));
     }
-    close() { open.delete(this); }
   };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-const transfer = n => `${dashboard}/org/1/auth/transfer?transfer_token=t${n}`;
 
 function listener(Channel) {
   const peer = new Channel("anythink-window");
@@ -466,12 +466,17 @@ function listener(Channel) {
   return peer;
 }
 
-test("ClaudeView_NoWindowAnswers_BecomesTheWindow", async () => {
-  const Channel = fakeChannels();
-  const { doc } = await shownView({ Channel });
+async function pinged(Channel) {
   const peer = listener(Channel);
   peer.postMessage({ kind: "ping", from: "peer" });
   await settle();
+  return peer;
+}
+
+test("ClaudeView_NoWindowAnswers_BecomesTheWindow", async () => {
+  const Channel = fakeChannels();
+  const { doc } = await shownView({ Channel });
+  const peer = await pinged(Channel);
 
   assert.ok(find(doc.root, "iframe"));
   assert.strictEqual(peer.received.filter(m => m.kind === "pong" && m.to === "peer").length, 1);
@@ -504,9 +509,7 @@ test("ClaudeView_InThePane_TakesOverAsTheWindow", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
   const b = await shownView({ Channel, context: { displayMode: "fullscreen" } });
-  const peer = listener(Channel);
-  peer.postMessage({ kind: "ping", from: "peer" });
-  await settle();
+  const peer = await pinged(Channel);
 
   assert.ok(find(b.doc.root, "iframe"));
   assert.strictEqual(find(a.doc.root, "iframe"), undefined);
@@ -531,9 +534,7 @@ test("ClaudeView_WindowSessionEnded_StopsAnswering", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
   await a.view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
-  const peer = listener(Channel);
-  peer.postMessage({ kind: "ping", from: "peer" });
-  await settle();
+  const peer = await pinged(Channel);
 
   assert.ok(!peer.received.some(m => m.kind === "pong"));
   const b = await shownView({ Channel });
@@ -544,9 +545,7 @@ test("ClaudeView_WindowInHiddenTab_DoesNotAnswer", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
   a.doc.hidden = true;
-  const peer = listener(Channel);
-  peer.postMessage({ kind: "ping", from: "peer" });
-  await settle();
+  const peer = await pinged(Channel);
 
   assert.ok(!peer.received.some(m => m.kind === "pong"));
   const b = await shownView({ Channel });
@@ -556,9 +555,7 @@ test("ClaudeView_WindowInHiddenTab_DoesNotAnswer", async () => {
 test("ClaudeView_ShowFromAnotherOrigin_Ignored", async () => {
   const Channel = fakeChannels();
   const a = await shownView({ Channel });
-  const ping = listener(Channel);
-  ping.postMessage({ kind: "ping", from: "peer" });
-  await settle();
+  const ping = await pinged(Channel);
   const windowId = ping.received.find(m => m.kind === "pong").from;
   ping.postMessage({ kind: "show", to: windowId, from: "peer", url: "https://evil.example.com/x" });
   await settle();
@@ -583,4 +580,54 @@ test("ClaudeView_ButtonMode_NeverPings", async () => {
 
   assert.ok(find(doc.root, "button"));
   assert.deepStrictEqual(peer.received, []);
+});
+
+test("ClaudeView_BackgroundTab_StillHandsOver", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel, hidden: true });
+  const b = await shownView({ Channel, hidden: true, firstLink: 2 });
+
+  assert.match(text(b.doc.root), /Shown in the Anythink window/);
+  assert.strictEqual(find(a.doc.root, "iframe").attributes.src, transfer(2));
+});
+
+test("ClaudeView_HandOver_WindowTakesTheNewCall", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  await shownView({ Channel, toolName: "dashboards_data", firstLink: 2 });
+  await a.view.frameMessage({ origin: dashboard, data: { type: "open-in-new-tab", path: "/org/1/x" } });
+
+  const open = a.host.sent.filter(m => m.method === "tools/call").at(-1);
+  assert.strictEqual(open.params.arguments.tool, "dashboards_data");
+  assert.strictEqual(open.params.arguments.path, "/org/1/x");
+});
+
+test("ClaudeView_ChannelUnavailable_OneWindowPerCall", async () => {
+  const Channel = class { constructor() { throw new Error("SecurityError"); } };
+  const { doc } = await shownView({ Channel });
+
+  assert.ok(find(doc.root, "iframe"));
+});
+
+test("ClaudeView_ShowAddressedToAnotherView_Ignored", async () => {
+  const Channel = fakeChannels();
+  const a = await shownView({ Channel });
+  const peer = listener(Channel);
+  peer.postMessage({ kind: "show", to: "someone-else", from: "peer", url: transfer(9) });
+  await settle();
+
+  assert.strictEqual(find(a.doc.root, "iframe").attributes.src, transfer(1));
+  assert.ok(!peer.received.some(m => m.kind === "shown"));
+});
+
+test("ClaudeView_Note_IsCentredInItsStrip", async () => {
+  const Channel = fakeChannels();
+  await shownView({ Channel });
+  const b = await shownView({ Channel });
+  const html = require("node:fs").readFileSync(require.resolve("./view.html"), "utf8");
+  const rule = html.match(/\.panel\.note\{[^}]*\}/)[0];
+
+  assert.strictEqual(b.doc.root.children[0].attributes.class, "panel note");
+  assert.match(rule, /justify-content:center/);
+  assert.match(rule, /padding:0 24px/);
 });
