@@ -257,13 +257,27 @@ test("inline view with a flexible height gets a usable height and reports it", a
   }
 });
 
-test("button and message pages get the same usable height", async () => {
-  const button = await shownView({ frameDomains: [], context: { containerDimensions: { maxHeight: 500 } } });
-  assert.strictEqual(button.doc.root.style.height, "500px");
-  assert.deepStrictEqual(sizeReports(button.host).at(-1), { width: 400, height: 500 });
-  const message = await shownView({ failOpen: "That page isn't available.", context: { containerDimensions: { maxHeight: 500 } } });
-  assert.strictEqual(message.doc.root.style.height, "500px");
-  assert.deepStrictEqual(sizeReports(message.host).at(-1), { width: 400, height: 500 });
+test("button and message pages are 160px tall and say so, whatever height the host offers", async () => {
+  for (const dims of [{ maxHeight: 500 }, { height: 1280, width: 1460 }, undefined]) {
+    for (const options of [{ frameDomains: [] }, { failOpen: "That page isn't available." }]) {
+      const { host, doc } = await shownView({ ...options, context: { containerDimensions: dims } });
+      assert.strictEqual(doc.root.style.height, "160px");
+      assert.deepStrictEqual(sizeReports(host).at(-1), { width: 400, height: 160 });
+    }
+  }
+});
+
+test("button and message sit at the top of the view", () => {
+  const html = require("node:fs").readFileSync(require.resolve("./view.html"), "utf8");
+  assert.match(html.match(/\.panel\{[^}]*\}/)[0], /justify-content:flex-start/);
+});
+
+test("the view shrinks to 160px when the dashboard session ends", async () => {
+  const { host, doc, view } = await shownView({ context: { containerDimensions: { maxHeight: 600 } } });
+  assert.strictEqual(doc.root.style.height, "600px");
+  await view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
+  assert.strictEqual(doc.root.style.height, "160px");
+  assert.deepStrictEqual(sizeReports(host).at(-1), { width: 400, height: 160 });
 });
 
 test("fixed height and fullscreen keep the host's height", async () => {
