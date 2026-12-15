@@ -105,6 +105,15 @@ public partial class CliCommandToolTests
     }
 
     [Theory]
+    [InlineData(CliToolScope.Local)]
+    [InlineData(CliToolScope.Internal)]
+    [InlineData(CliToolScope.Hosted)]
+    public void ResumingASubscription_ChargesTheCustomersCard_SoClaudeAsksFirst(CliToolScope scope)
+    {
+        Tool("pay_subscriptions_resume", scope).ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
+    }
+
+    [Theory]
     [InlineData("files_upload")]
     [InlineData("workflows_seed")]
     [InlineData("pay_connect")]

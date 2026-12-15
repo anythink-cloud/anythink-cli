@@ -155,7 +155,7 @@ public static class CliToolPolicy
     // Import adds records; export only writes a local file and refuses to overwrite one without --force, so neither destroys project data.
     private static readonly string[] AdditiveCommands = ["data import", "data export", "pay offers user-code"];
 
-    private static readonly string[] ChargingCommands = ["projects create"];
+    private static readonly string[] ChargingCommands = ["projects create", "pay subscriptions resume"];
 
     private static readonly HashSet<string> OpenWorldVerbs = ["execute", "trigger", "invite"];
 
