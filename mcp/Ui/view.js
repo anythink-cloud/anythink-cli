@@ -21,7 +21,8 @@ function chooseMode(link, allowedFrameOrigins) {
 function acceptFrameMessage(event, framedOrigin) {
   const data = event.data;
   if (framedOrigin === "null" || event.origin !== framedOrigin || !data || !FRAME_MESSAGES.includes(data.type)) return null;
-  return data.type === "open-in-new-tab" ? { type: data.type, path: data.path } : { type: data.type };
+  const keepPath = data.type === "open-in-new-tab" || (data.type === "navigation" && typeof data.path === "string" && data.path.startsWith("/"));
+  return keepPath ? { type: data.type, path: data.path } : { type: data.type };
 }
 
 function createBridge(post, onMessage) {
@@ -67,7 +68,8 @@ function createView(bridge, doc, Channel) {
   let reported = "";
   let loading = null;
   let cap = null;
-  let frame = null;
+  let path;
+  let toFrame;
   const id = Math.random().toString(36).slice(2);
   let channel;
   try { channel = Channel && new Channel(CHANNEL); } catch {}
@@ -123,39 +125,31 @@ function createView(bridge, doc, Channel) {
 
   const post = message => channel.postMessage({ ...message, from: id, hidden: doc.hidden });
 
-  const expect = (kind, ms) => new Promise(resolve => {
-    const timer = setTimeout(() => resolve(null), ms);
-    waits[kind] = message => { clearTimeout(timer); resolve(message); };
+  const ask = (message, reply) => new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), HANDOVER_MS);
+    waits[reply] = answer => { clearTimeout(timer); resolve(answer); };
+    post(message);
   });
+
+  const outcome = result => (result.isError ? { ok: false, error: result.content?.[0]?.text } : { ok: true, createdId: result._meta?.["anythink/created_id"] });
+  const settled = (callId, o) => (o.ok ? { type: "anythink-saved", callId, createdId: o.createdId } : { type: "anythink-failed", callId, error: o.error });
+  const play = (callId, tool, input) => {
+    call = { tool, arguments: input };
+    toFrame({ type: "anythink-play", callId, tool, input });
+  };
 
   if (channel) channel.onmessage = ({ data: m }) => {
     if (m.to === id && waits[m.kind]) return waits[m.kind](m);
     if (!framedOrigin || (doc.hidden && !m.hidden)) return;
-    if (m.kind === "ping") post({ kind: "pong", to: m.from });
-    else if (m.kind === "take") showMessage(NOTE, NOTE_HEIGHT);
-    else if (m.kind === "show" && m.to === id && m.url.startsWith(framedOrigin + "/")) {
-      call = m.call;
-      frame.setAttribute("src", m.url);
-      post({ kind: "shown", to: m.from });
+    if (m.kind === "ping") post({ kind: "pong", to: m.from, windowId: id, path });
+    if (m.to !== id) return;
+    if (m.kind === "play") play(m.callId, m.tool, m.input);
+    if (m.kind === "result") toFrame(settled(m.callId, m));
+    if (m.kind === "take") {
+      post({ kind: "taken", to: m.from, path });
+      showMessage(NOTE, NOTE_HEIGHT);
     }
   };
-
-  async function present(found) {
-    if (channel) {
-      if (context.displayMode === "fullscreen") post({ kind: "take" });
-      else {
-        const pong = expect("pong", HANDOVER_MS);
-        post({ kind: "ping" });
-        const peer = await pong;
-        if (peer) {
-          const shown = expect("shown", HANDOVER_MS);
-          post({ kind: "show", to: peer.from, url: found.url, call });
-          if (await shown) return showMessage(NOTE, NOTE_HEIGHT);
-        }
-      }
-    }
-    showFrame(found);
-  }
 
   function showFrame(found) {
     framedOrigin = found.origin;
@@ -168,12 +162,14 @@ function createView(bridge, doc, Channel) {
       fitHeight();
     });
     showExpand();
-    frame = el("iframe", {
+    const frame = el("iframe", {
       src: found.url,
       title: "Anythink dashboard",
       sandbox: "allow-scripts allow-same-origin allow-forms allow-popups",
       referrerpolicy: "no-referrer",
     });
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve));
+    toFrame = message => loaded.then(() => framedOrigin && frame.contentWindow.postMessage(message, framedOrigin));
     show(frame, expand);
   }
 
@@ -206,10 +202,14 @@ function createView(bridge, doc, Channel) {
 
   return {
     async start() {
-      const input = new Promise(resolve => bridge.on("ui/notifications/tool-input", p => resolve(call.arguments = p.arguments)));
-      const result = new Promise((resolve, reject) => {
+      let cancelled = false;
+      const input = new Promise(resolve => bridge.on("ui/notifications/tool-input", p => resolve(p.arguments)));
+      const result = new Promise(resolve => {
         bridge.on("ui/notifications/tool-result", resolve);
-        bridge.on("ui/notifications/tool-cancelled", () => reject(new Error(CANCELLED)));
+        bridge.on("ui/notifications/tool-cancelled", () => {
+          cancelled = true;
+          resolve({ isError: true, content: [{ type: "text", text: CANCELLED }] });
+        });
       });
       bridge.on("ui/notifications/host-context-changed", changed => {
         context = { ...context, ...changed };
@@ -231,15 +231,26 @@ function createView(bridge, doc, Channel) {
         context = init.hostContext || {};
         bridge.notify("ui/notifications/initialized");
         fitHeight();
-        const [args, toolResult] = await Promise.all([input, result]);
-        const tool = context.toolInfo?.tool?.name ?? toolResult._meta?.["anythink/tool"];
+        await Promise.race([input, result]);
+        const tool = context.toolInfo?.tool?.name ?? (await result)._meta?.["anythink/tool"];
+        if (cancelled) return showMessage(CANCELLED);
         if (!tool) return showMessage(NO_VIEW);
-        call = { tool, arguments: args };
-        const found = await link();
-        const mode = chooseMode(found, init.hostCapabilities?.sandbox?.csp?.frameDomains);
-        if (mode === "frame") await present(found);
-        else if (mode === "button") showButton(CANT_FRAME);
-        else showMessage(found.error);
+        call = { tool, arguments: await input };
+        const frames = init.hostCapabilities?.sandbox?.csp?.frameDomains;
+        const peer = channel && frames?.length ? await ask({ kind: "ping" }, "pong") : null;
+        if (peer && context.displayMode !== "fullscreen") {
+          post({ kind: "play", to: peer.windowId, callId: id, tool, input: call.arguments });
+          showMessage(NOTE, NOTE_HEIGHT);
+          return post({ kind: "result", to: peer.windowId, callId: id, ...outcome(await result) });
+        }
+        const taken = peer && (await ask({ kind: "take", to: peer.windowId }, "taken"));
+        const found = await link(taken?.path && { path: taken.path });
+        const mode = chooseMode(found, frames);
+        if (mode === "button") return showButton(CANT_FRAME);
+        if (mode === "message") return showMessage(found.error);
+        showFrame(found);
+        play(id, tool, call.arguments);
+        toFrame(settled(id, outcome(await result)));
       } catch (e) {
         showMessage(e.message);
       }
@@ -252,6 +263,7 @@ function createView(bridge, doc, Channel) {
         if (found.error) showNotice(found.error);
       }
       if (message.type === "exit-management") showButton(SESSION_ENDED);
+      if (message.type === "navigation") path = message.path;
     },
   };
 }
