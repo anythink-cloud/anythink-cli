@@ -1,5 +1,5 @@
+using Anythink.ProjectImporters;
 using AnythinkCli.Client;
-using AnythinkCli.Config;
 using AnythinkCli.Models;
 using AnythinkCli.Output;
 using Spectre.Console;
@@ -10,16 +10,13 @@ namespace AnythinkCli.Commands;
 // ── oauth google status ────────────────────────────────────────────────────
 
 [CommandGuide("Reports whether Google sign-in for the project's end users is enabled and whether a client ID and secret are saved, without showing them. This covers user sign-in only; Google as an integration is handled by `integrations_oauth_status` and `integrations_oauth_configure`.")]
-public class OAuthGoogleStatusCommand : AsyncCommand
+public class OAuthGoogleStatusCommand : BaseCommand<EmptySettings>
 {
-    public override async Task<int> ExecuteAsync(CommandContext ctx)
+    public override async Task<int> ExecuteAsync(CommandContext context, EmptySettings _)
     {
-        var profile = ConfigService.GetActiveProfile();
-        if (profile is null) { Renderer.Error("No active profile. Run 'anythink projects use <id>'."); return 1; }
-
-        var client = new AnythinkClient(profile);
         try
         {
+            var client = GetClient();
             var settings = await client.GetGoogleOAuthAsync();
             if (settings is null)
             {
@@ -43,26 +40,26 @@ public class OAuthGoogleStatusCommand : AsyncCommand
             }
             return 0;
         }
-        catch (AnythinkException ex) { Renderer.Error(ex.Message); return 1; }
+        catch (Exception ex) { HandleError(ex); return 1; }
     }
 }
 
 // ── oauth google configure ─────────────────────────────────────────────────
 
 [CommandGuide("Saves the Google Cloud OAuth client ID and secret that let the project's end users sign in with Google, and switches that sign-in on or off. It only works interactively, prompting for each value (blank keeps the current one), then prints the callback URL to add to the Google OAuth client.")]
-public class OAuthGoogleConfigureCommand : AsyncCommand
+public class OAuthGoogleConfigureCommand : BaseCommand<EmptySettings>
 {
-    public override async Task<int> ExecuteAsync(CommandContext ctx)
+    public override async Task<int> ExecuteAsync(CommandContext context, EmptySettings settings)
     {
-        var profile = ConfigService.GetActiveProfile();
-        if (profile is null) { Renderer.Error("No active profile. Run 'anythink projects use <id>'."); return 1; }
+        AnythinkClient client;
+        try { client = GetClient(); }
+        catch (Exception ex) { HandleError(ex); return 1; }
 
         AnsiConsole.MarkupLine("[dim]Configure Google OAuth credentials for this project.[/]");
         AnsiConsole.MarkupLine("[dim]You can find these in the Google Cloud Console → APIs & Services → Credentials.[/]");
         AnsiConsole.WriteLine();
 
         // Fetch existing to show current state
-        var client = new AnythinkClient(profile);
         GoogleOAuthSettings? existing = null;
         try { existing = await client.GetGoogleOAuthAsync(); } catch { /* not yet configured */ }
 
@@ -121,10 +118,10 @@ public class OAuthGoogleConfigureCommand : AsyncCommand
             {
                 AnsiConsole.WriteLine();
                 AnsiConsole.MarkupLine("[dim]Users can now sign in with their Google account.[/]");
-                AnsiConsole.MarkupLine($"[dim]Callback URL: [/][bold]{Markup.Escape(profile.InstanceApiUrl)}/org/{Markup.Escape(profile.OrgId)}/auth/v1/google/callback[/]");
+                AnsiConsole.MarkupLine($"[dim]Callback URL: [/][bold]{Markup.Escape(client.BaseUrl)}/org/{Markup.Escape(client.OrgId)}/auth/v1/google/callback[/]");
             }
             return 0;
         }
-        catch (AnythinkException ex) { Renderer.Error(ex.Message); return 1; }
+        catch (Exception ex) { HandleError(ex); return 1; }
     }
 }
