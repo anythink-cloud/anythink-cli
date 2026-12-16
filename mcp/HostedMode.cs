@@ -120,7 +120,7 @@ public static class HostedMode
         var accountTools = hostedTools.Where(tool => tool.NeedsAccountAccess).Select(tool => tool.ProtocolTool.Name).ToHashSet();
 
         var mcpServer = builder.Services
-            .AddMcpServer(server => server.ServerInfo = new() { Name = "anythink", Version = "1.0.0" })
+            .AddMcpServer(server => ServerIdentity.Apply(server, new Uri(new Uri(options.PublicUrl), "/icon.png").ToString()))
             .WithTools<HostedTools>()
             .WithTools(hostedTools);
         if (options.Ui is not null)
@@ -140,7 +140,11 @@ public static class HostedMode
                     {
                         var result = await next(request, cancellationToken);
                         if (request.Params is { } call && McpUiRoutes.TryGet(call.Name, out _))
+                        {
                             (result.Meta ??= [])["anythink/tool"] = call.Name;
+                            if (McpUiRoutes.CreatedId(call.Name, result) is { } id)
+                                result.Meta["anythink/created_id"] = id;
+                        }
                         return result;
                     });
             })
@@ -184,7 +188,7 @@ public static class HostedMode
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         var bytes = buffer.ToArray();
-        app.MapGet(path, (HttpContext context) =>
+        app.MapMethods(path, [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "public, max-age=86400";
             return Results.Bytes(bytes, contentType);

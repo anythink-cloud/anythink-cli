@@ -232,6 +232,16 @@ public class HostedModeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Initialize_IntroducesAnythink_WithItsOwnIconAndInstructions()
+    {
+        await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
+
+        mcpClient.ServerInfo.Title.Should().Be("Anythink");
+        mcpClient.ServerInfo.Icons.Should().ContainSingle().Which.Source.Should().Be("https://mcp.test/icon.png");
+        mcpClient.ServerInstructions.Should().Contain("projects_list");
+    }
+
+    [Fact]
     public async Task ToolsList_HostedMode_IsProjectDetailsAndTheRemoteCliTools_AllAnnotated()
     {
         await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
@@ -323,6 +333,23 @@ public class HostedModeTests : IAsyncLifetime
         (mapped.Meta?["anythink/tool"]?.GetValue<string>()).Should().Be("data_list");
         ((TextContentBlock)mapped.Content[0]).Text.Should().Contain("Hello").And.NotContain("anythink/tool");
         unmapped.Meta?["anythink/tool"].Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CallTool_WithUi_CreateResultCarriesTheNewId_ReadsDont()
+    {
+        await RestartWithUiAsync(UiOn);
+        _mock.When(HttpMethod.Post, $"{UpstreamOrgUrl("42")}/entities/blog_posts/items").Respond("application/json", """{"id":5}""");
+        _mock.When(HttpMethod.Get, $"{UpstreamOrgUrl("42")}/entities/blog_posts/items*")
+            .Respond("application/json", """{"items":[{"id":1,"title":"Hello"}],"total_items":1,"total_pages":1,"has_next_page":false,"page":1,"page_size":20}""");
+        await using var mcpClient = await McpClient.CreateAsync(Transport(ValidToken()));
+
+        var created = await mcpClient.CallToolAsync("data_create", new Dictionary<string, object?> { ["entity"] = "blog_posts", ["data"] = """{"title":"New"}""" });
+        var listed = await mcpClient.CallToolAsync("data_list", new Dictionary<string, object?> { ["entity"] = "blog_posts" });
+
+        created.IsError.Should().NotBe(true);
+        (created.Meta?["anythink/created_id"]?.GetValue<string>()).Should().Be("5");
+        listed.Meta?["anythink/created_id"].Should().BeNull();
     }
 
     [Fact]
@@ -527,6 +554,18 @@ public class HostedModeTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType!.MediaType.Should().Be(contentType);
         (await response.Content.ReadAsByteArrayAsync()).Take(4).Should().Equal(signature);
+    }
+
+    // Rule: directories and checks that probe the icon with HEAD get 200, not 405
+    [Theory]
+    [InlineData("/favicon.ico", "image/x-icon")]
+    [InlineData("/icon.png", "image/png")]
+    public async Task Icons_AnswerHeadRequests(string path, string contentType)
+    {
+        var response = await _client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.Should().Be(contentType);
     }
 
     [Fact]

@@ -175,7 +175,7 @@ commands that sign in, switch profiles, use the local machine (opening a browser
 or reading and writing local files), call arbitrary routes (`fetch`) or create API
 keys. Positional values can't contain `/`, `..`, `?` or `#` (free-text arguments such as
 search text and names excepted), every request is checked to stay under the project's
-API root, tool output is cut off at 200,000 characters, and an upstream error is reported
+API root, tool output is cut off at 100,000 characters (Claude takes about 150,000), and an upstream error is reported
 by status only. Tools run as the signed-in user, so their role in the project decides
 what each call can do.
 
@@ -190,7 +190,7 @@ connection's own token and never this server's saved login:
 | `accounts_list` | List your billing accounts, with their ids | read-only |
 | `accounts_create` | Create a billing account (`name`, `email`, optional `currency`) | additive |
 | `plans` | List the plans a project can use, with their ids | read-only |
-| `projects_create` | Create a project (`name`, `plan_id`, optional `region`, `description`, `account_id`) | additive |
+| `projects_create` | Create a project (`name`, `plan_id`, optional `region`, `description`, `account_id`) | destructive (a paid plan charges the card on file) |
 | `projects_delete` | Delete a project by its full id (`id`, optional `account_id`) | destructive |
 
 These tools take no `project` argument, work on both one-project and all-projects connections, and never prompt.

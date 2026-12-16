@@ -9,7 +9,7 @@ public sealed record CliRunResult(int ExitCode, string Output);
 
 public static class CliRunner
 {
-    public const int MaxOutputCharacters = 200_000;
+    public const int MaxOutputCharacters = 100_000;
 
     static CliRunner() => AmbientConsole.Install();
 

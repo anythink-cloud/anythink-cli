@@ -1,4 +1,4 @@
-const test = require("node:test");
+const { test, mock } = require("node:test");
 const assert = require("node:assert");
 const { chooseMode, acceptFrameMessage, createBridge, createView } = require("./view.js");
 
@@ -27,7 +27,7 @@ const all = node => (typeof node === "string" ? [] : [node, ...node.children.fla
 const find = (root, tag) => all(root).find(n => n.tag === tag);
 const text = node => (typeof node === "string" ? node : node.children.map(text).join(" "));
 
-function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true } = {}) {
+function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fullscreen"], toolName = "data_list", context = {}, failOpen, failFrom = 1, errors = {}, signedIn = true, unanswered = [] } = {}) {
   const sent = [];
   let deliver;
   let links = 0;
@@ -50,7 +50,7 @@ function fakeHost({ frameDomains = [dashboard], displayModes = ["inline", "fulls
   const bridge = createBridge(
     msg => {
       sent.push(msg);
-      if (msg.id === undefined || !msg.method) return;
+      if (msg.id === undefined || !msg.method || unanswered.includes(msg.method)) return;
       const reply = errors[msg.method] ? { error: { code: -32000, message: errors[msg.method] } } : { result: answer(msg) };
       queueMicrotask(() => deliver({ jsonrpc: "2.0", id: msg.id, ...reply }));
     },
@@ -257,13 +257,27 @@ test("inline view with a flexible height gets a usable height and reports it", a
   }
 });
 
-test("button and message pages get the same usable height", async () => {
-  const button = await shownView({ frameDomains: [], context: { containerDimensions: { maxHeight: 500 } } });
-  assert.strictEqual(button.doc.root.style.height, "500px");
-  assert.deepStrictEqual(sizeReports(button.host).at(-1), { width: 400, height: 500 });
-  const message = await shownView({ failOpen: "That page isn't available.", context: { containerDimensions: { maxHeight: 500 } } });
-  assert.strictEqual(message.doc.root.style.height, "500px");
-  assert.deepStrictEqual(sizeReports(message.host).at(-1), { width: 400, height: 500 });
+test("button and message pages are 160px tall and say so, whatever height the host offers", async () => {
+  for (const dims of [{ maxHeight: 500 }, { height: 1280, width: 1460 }, undefined]) {
+    for (const options of [{ frameDomains: [] }, { failOpen: "That page isn't available." }]) {
+      const { host, doc } = await shownView({ ...options, context: { containerDimensions: dims } });
+      assert.strictEqual(doc.root.style.height, "160px");
+      assert.deepStrictEqual(sizeReports(host).at(-1), { width: 400, height: 160 });
+    }
+  }
+});
+
+test("button and message sit at the top of the view", () => {
+  const html = require("node:fs").readFileSync(require.resolve("./view.html"), "utf8");
+  assert.match(html.match(/\.panel\{[^}]*\}/)[0], /justify-content:flex-start/);
+});
+
+test("the view shrinks to 160px when the dashboard session ends", async () => {
+  const { host, doc, view } = await shownView({ context: { containerDimensions: { maxHeight: 600 } } });
+  assert.strictEqual(doc.root.style.height, "600px");
+  await view.frameMessage({ origin: dashboard, data: { type: "exit-management" } });
+  assert.strictEqual(doc.root.style.height, "160px");
+  assert.deepStrictEqual(sizeReports(host).at(-1), { width: 400, height: 160 });
 });
 
 test("fixed height and fullscreen keep the host's height", async () => {
@@ -329,6 +343,7 @@ test("a refused fullscreen request keeps Expand and rejects nothing", async () =
 });
 
 test("the loading skeleton gets the usable height before the link arrives", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
   const host = fakeHost({ context: { containerDimensions: { maxHeight: 600 } } });
   const doc = fakeDocument();
   createView(host.bridge, doc).start();
@@ -336,6 +351,7 @@ test("the loading skeleton gets the usable height before the link arrives", asyn
   assert.strictEqual(host.methods().includes("tools/call"), false);
   assert.strictEqual(doc.root.style.height, "600px");
   assert.deepStrictEqual(sizeReports(host), [{ width: 400, height: 600 }]);
+  mock.timers.reset();
 });
 
 test("expand on a flexible-height host drops the inline height", async () => {
@@ -370,4 +386,60 @@ test("open-in-new-tab that ui_open refuses shows the refusal and keeps the frame
   assert.strictEqual(text(notice), "That page isn't available.");
   assert.strictEqual(notice.hidden, false);
   assert.ok(!host.methods().includes("ui/open-link"));
+});
+
+test("the loading state says what it's loading", () => {
+  const html = require("node:fs").readFileSync(require.resolve("./view.html"), "utf8");
+  assert.match(html, /<div id="root"><div class="panel skeleton" role="status"><p>Loading the dashboard…<\/p><\/div><\/div>/);
+});
+
+async function slowView(options, step) {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const host = fakeHost(options);
+  const doc = fakeDocument();
+  createView(host.bridge, doc).start();
+  host.notify("ui/notifications/tool-input", { arguments: { entity: "orders", project: "p1" } });
+  await step?.(host);
+  await new Promise(resolve => setImmediate(resolve));
+  mock.timers.tick(9999);
+  const before = text(doc.root);
+  mock.timers.tick(1);
+  mock.timers.reset();
+  return { host, doc, before };
+}
+
+const slowNote = "The dashboard is taking too long to load here.";
+
+test("a host that never sends the tool result gets the Open in Anythink button after 10 seconds", async () => {
+  const { host, doc, before } = await slowView();
+  assert.strictEqual(before, "");
+  assert.match(text(doc.root), /Open in Anythink/);
+  assert.match(text(doc.root), new RegExp(slowNote));
+
+  await find(doc.root, "button").click();
+
+  const call = host.sent.find(m => m.method === "tools/call");
+  assert.deepStrictEqual(call.params, { name: "ui_open", arguments: { tool: "data_list", arguments: { entity: "orders", project: "p1" } } });
+  assert.strictEqual(host.methods().at(-1), "ui/open-link");
+});
+
+test("a host that never answers ui_open gets the Open in Anythink button after 10 seconds", async () => {
+  const { host, doc } = await slowView({ unanswered: ["tools/call"] }, h => h.notify("ui/notifications/tool-result", { content: [] }));
+  assert.ok(host.methods().includes("tools/call"));
+  assert.strictEqual(find(doc.root, "iframe"), undefined);
+  assert.match(text(doc.root), /Open in Anythink/);
+  assert.match(text(doc.root), new RegExp(slowNote));
+});
+
+test("a slow host with no tool to link gets a plain message after 10 seconds", async () => {
+  const { doc } = await slowView({ toolName: null });
+  assert.strictEqual(find(doc.root, "button"), undefined);
+  assert.strictEqual(text(doc.root).trim(), slowNote);
+});
+
+test("a tool result that arrives after the time limit still shows the dashboard", async () => {
+  const { host, doc } = await slowView();
+  host.notify("ui/notifications/tool-result", { content: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(find(doc.root, "iframe"));
 });

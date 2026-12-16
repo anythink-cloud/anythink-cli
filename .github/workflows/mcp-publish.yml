@@ -96,14 +96,15 @@ jobs:
         run: |
           # The registry validates that the package exists on nuget.org with the
           # mcp-name marker, so the push must be indexed before we publish.
-          for i in $(seq 1 30); do
+          # NuGet has taken over 30 minutes to index a release, so allow an hour.
+          for i in $(seq 1 120); do
             if curl -sf "https://api.nuget.org/v3-flatcontainer/anythink-mcp/index.json" \
                  | grep -q "\"${VERSION}\""; then
               echo "anythink-mcp ${VERSION} is live on NuGet."
               exit 0
             fi
-            echo "Waiting for NuGet to index anythink-mcp ${VERSION}... (${i}/30)"
-            sleep 20
+            echo "Waiting for NuGet to index anythink-mcp ${VERSION}... (${i}/120)"
+            sleep 30
           done
           echo "::error::Timed out waiting for NuGet to index anythink-mcp ${VERSION}"
           exit 1

@@ -3,8 +3,11 @@ const CANT_FRAME = "Claude can't show the dashboard here, so it opens in your br
 const SESSION_ENDED = "Your dashboard session ended.";
 const NO_VIEW = "There's no view for this tool.";
 const CANCELLED = "The request was cancelled, so there's nothing to show.";
+const SLOW = "The dashboard is taking too long to load here.";
 const INLINE_HEIGHT = 640;
+const COMPACT_HEIGHT = 160;
 const NOTICE_MS = 5000;
+const LOAD_MS = 10000;
 
 function chooseMode(link, allowedFrameOrigins) {
   if (link.error) return "message";
@@ -58,6 +61,8 @@ function createView(bridge, doc) {
   let expand = null;
   let notice = null;
   let reported = "";
+  let loading = null;
+  let compact = false;
 
   const el = (tag, attrs, ...children) => {
     const node = doc.createElement(tag);
@@ -71,18 +76,20 @@ function createView(bridge, doc) {
   };
 
   const show = (...nodes) => {
+    clearTimeout(loading);
     root.replaceChildren(...nodes);
     fitHeight();
   };
 
   function fitHeight() {
     const dims = context.containerDimensions || {};
-    if ("height" in dims || context.displayMode === "fullscreen") {
+    if (("height" in dims && !compact) || context.displayMode === "fullscreen") {
       root.style.height = "";
       reported = "";
       return;
     }
-    const size = { width: doc.documentElement.clientWidth, height: Math.min(dims.maxHeight ?? INLINE_HEIGHT, INLINE_HEIGHT) };
+    const cap = compact ? COMPACT_HEIGHT : INLINE_HEIGHT;
+    const size = { width: doc.documentElement.clientWidth, height: Math.min(dims.maxHeight ?? cap, cap) };
     root.style.height = size.height + "px";
     if (reported === JSON.stringify(size)) return;
     reported = JSON.stringify(size);
@@ -107,6 +114,7 @@ function createView(bridge, doc) {
 
   function showFrame(found) {
     framedOrigin = found.origin;
+    compact = false;
     expand = el("button", { type: "button", class: "expand" }, "Expand");
     expand.addEventListener("click", async () => {
       const result = await bridge.request("ui/request-display-mode", { mode: "fullscreen" }).catch(() => ({ mode: context.displayMode }));
@@ -127,6 +135,7 @@ function createView(bridge, doc) {
 
   function showButton(note) {
     framedOrigin = null;
+    compact = true;
     const button = el("button", { type: "button" }, "Open in Anythink");
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -147,12 +156,13 @@ function createView(bridge, doc) {
 
   function showMessage(text) {
     framedOrigin = null;
+    compact = true;
     show(el("div", { class: "panel" }, el("p", {}, text)));
   }
 
   return {
     async start() {
-      const input = new Promise(resolve => bridge.on("ui/notifications/tool-input", p => resolve(p.arguments)));
+      const input = new Promise(resolve => bridge.on("ui/notifications/tool-input", p => resolve(call.arguments = p.arguments)));
       const result = new Promise((resolve, reject) => {
         bridge.on("ui/notifications/tool-result", resolve);
         bridge.on("ui/notifications/tool-cancelled", () => reject(new Error(CANCELLED)));
@@ -162,6 +172,11 @@ function createView(bridge, doc) {
         showExpand();
         fitHeight();
       });
+      loading = setTimeout(() => {
+        call.tool ??= context.toolInfo?.tool?.name;
+        if (call.tool) showButton(SLOW);
+        else showMessage(SLOW);
+      }, LOAD_MS);
       try {
         const init = await bridge.request("ui/initialize", {
           appInfo: { name: "anythink-view", version: "1.0.0" },

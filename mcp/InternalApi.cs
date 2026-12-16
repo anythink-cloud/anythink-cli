@@ -1,3 +1,4 @@
+using AnythinkMcp.Ui;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -114,7 +115,8 @@ internal static class InternalApi
                 return Results.Json(new
                 {
                     result = new { content = new[] { new { type = "text", text = result.Output } } },
-                    is_error = result.IsError
+                    is_error = result.IsError,
+                    created_id = McpUiRoutes.CreatedId(toolName, result.Output, result.IsError)
                 });
             }
             catch (Exception ex)

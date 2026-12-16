@@ -22,8 +22,10 @@ internal static class MockHttpExtensions
         });
 }
 
-internal sealed class EnterKeyConsole(IAnsiConsole inner) : IAnsiConsole, IAnsiConsoleInput
+internal sealed class EnterKeyConsole(IAnsiConsole inner, string typed = "") : IAnsiConsole, IAnsiConsoleInput
 {
+    private readonly Queue<char> _typed = new(typed);
+
     public Profile Profile => inner.Profile;
     public IAnsiConsoleCursor Cursor => inner.Cursor;
     public IAnsiConsoleInput Input => this;
@@ -32,7 +34,12 @@ internal sealed class EnterKeyConsole(IAnsiConsole inner) : IAnsiConsole, IAnsiC
     public void Clear(bool home) => inner.Clear(home);
     public void Write(IRenderable renderable) => inner.Write(renderable);
     public bool IsKeyAvailable() => true;
-    public ConsoleKeyInfo? ReadKey(bool intercept) => new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false);
+    public ConsoleKeyInfo? ReadKey(bool intercept)
+    {
+        var key = _typed.TryDequeue(out var c) ? c : '\r';
+        return new ConsoleKeyInfo(key, key == '\r' ? ConsoleKey.Enter : ConsoleKey.None, false, false, false);
+    }
+
     public Task<ConsoleKeyInfo?> ReadKeyAsync(bool intercept, CancellationToken cancellationToken) => Task.FromResult(ReadKey(intercept));
 }
 
