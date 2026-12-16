@@ -194,6 +194,25 @@ public class UsersRolesCommandTests
     }
 
     [Theory]
+    [InlineData(new string[0], true, true)]
+    [InlineData(new[] { "--api-access", "false" }, false, true)]
+    [InlineData(new[] { "--assignable-in-groups", "false" }, true, false)]
+    public async Task RolesCreate_TypedWithoutASwitch_KeepsItsDocumentedDefault(string[] switches, bool apiAccess, bool inTeams)
+    {
+        var bodies = new List<string>();
+        var mock = new MockHttpMessageHandler();
+        mock.ReplyWith(HttpMethod.Post, $"{Org}/roles", Role, bodies);
+        var app = new Spectre.Console.Cli.CommandApp();
+        app.Configure(AnythinkCli.CliApp.Configure);
+
+        await CommandRunner.RunAsync(mock, () => app.RunAsync(["roles", "create", "editor", .. switches]));
+
+        var sent = JsonNode.Parse(bodies.Single())!;
+        sent["anyapi_access"]!.GetValue<bool>().Should().Be(apiAccess);
+        sent["assignable_in_groups"]!.GetValue<bool>().Should().Be(inTeams);
+    }
+
+    [Theory]
     [InlineData("users", "resend-invite")]
     [InlineData("roles", "update")]
     public void NewCommands_AreRegistered(string branch, string verb)
