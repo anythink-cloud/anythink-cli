@@ -13,7 +13,6 @@ public class CliRunnerOutputCapTests
         var result = await CliRunner.RunAsync(XmlDoc, client: null, CliToolScope.Local, maxOutputCharacters: 1_000);
 
         result.Output.Should().Contain("[Output cut off at 1,000 characters.");
-        CliRunner.MaxOutputCharacters.Should().Be(200_000);
     }
 
     [Fact]

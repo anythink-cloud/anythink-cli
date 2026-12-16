@@ -1,3 +1,4 @@
+using Anythink.ProjectImporters.Models;
 using AnythinkCli.Config;
 using AnythinkCli.Models;
 using AnythinkCli.Output;
@@ -197,13 +198,10 @@ public class ApiKeysCreateCommand : BaseCommand<ApiKeyCreateSettings>
             // Save to profile if requested — never echo the key.
             if (!string.IsNullOrEmpty(settings.SaveAs))
             {
-                var active = ConfigService.GetActiveProfile()
-                             ?? throw new Exception("No active profile to clone instance URL from.");
-
                 ConfigService.SaveProfile(settings.SaveAs, new Config.Profile
                 {
-                    OrgId = active.OrgId,
-                    InstanceApiUrl = active.InstanceApiUrl,
+                    OrgId = client.OrgId,
+                    InstanceApiUrl = client.BaseUrl,
                     ApiKey = created.Key,
                     Alias = settings.SaveAs,
                 });
