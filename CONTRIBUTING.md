@@ -1,8 +1,8 @@
 # Contributing
 
 Thanks for looking at `anythink-cli`. This document covers the CI pipeline, what
-each check does, and the one-time setup required for the optional nightly
-integration run.
+each check does, and the one-time setup required for the nightly integration
+run.
 
 ## Project layout
 
@@ -94,15 +94,12 @@ doesn't ship.
 Add `[skip release]` anywhere in a commit message on `main` to skip the release
 for that push (checked against the triggering `workflow_run`'s head commit).
 
-## Optional nightly integration run (`.github/workflows/nightly-integration.yml`)
+## Nightly integration run (`.github/workflows/nightly-integration.yml`)
 
 Runs real `anythink` CLI commands (login, create/get/delete an entity) against
-a live staging Anythink project, not fixtures. It is **disabled until you add
-the required secrets** — every job checks for them first and exits quietly
-(with a `::notice::`) if they're missing, so merging this workflow file is
-safe even before staging exists.
-
-To enable it, add these repository (or environment) secrets:
+a live staging Anythink project, not fixtures. It **fails if any of these
+repository secrets is missing**, so a green run always means the commands ran.
+It doesn't run on forks.
 
 | Secret | What it is |
 | --- | --- |
