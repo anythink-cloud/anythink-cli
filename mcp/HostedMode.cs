@@ -140,7 +140,11 @@ public static class HostedMode
                     {
                         var result = await next(request, cancellationToken);
                         if (request.Params is { } call && McpUiRoutes.TryGet(call.Name, out _))
+                        {
                             (result.Meta ??= [])["anythink/tool"] = call.Name;
+                            if (McpUiRoutes.CreatedId(call.Name, result) is { } id)
+                                result.Meta["anythink/created_id"] = id;
+                        }
                         return result;
                     });
             })

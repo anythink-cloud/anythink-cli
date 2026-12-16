@@ -33,6 +33,7 @@
     <None Update="RemoteToolSurface.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="HostedToolSurface.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="LocalToolSurface.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../mcp/Ui/ui-routes.json" Link="ui-routes.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

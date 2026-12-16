@@ -1,0 +1,181 @@
+[
+  {
+    "template": "/entities/{entity}",
+    "tools": [
+      "data_list",
+      "data_create"
+    ]
+  },
+  {
+    "template": "/entities/{entity}/{id}",
+    "tools": [
+      "data_get",
+      "data_update"
+    ]
+  },
+  {
+    "template": "/settings/data-model",
+    "tools": [
+      "entities_list",
+      "entities_create",
+      "entities_get",
+      "entities_update",
+      "fields_add",
+      "fields_get",
+      "fields_list",
+      "fields_update"
+    ]
+  },
+  {
+    "template": "/workflows",
+    "tools": [
+      "workflows_list",
+      "workflows_create"
+    ]
+  },
+  {
+    "template": "/workflows/{id}",
+    "tools": [
+      "workflows_get",
+      "workflows_jobs",
+      "workflows_enable",
+      "workflows_disable",
+      "workflows_trigger",
+      "workflows_update",
+      "workflows_export"
+    ]
+  },
+  {
+    "template": "/workflows/{workflow_id}",
+    "tools": [
+      "workflows_step_add",
+      "workflows_step_get",
+      "workflows_step_link",
+      "workflows_step_update",
+      "workflows_file_handler_add",
+      "workflows_integration_add"
+    ]
+  },
+  {
+    "template": "/dashboard",
+    "tools": [
+      "dashboards_list",
+      "dashboards_mine",
+      "dashboards_create",
+      "charts_list",
+      "charts_get",
+      "charts_create",
+      "charts_update"
+    ]
+  },
+  {
+    "template": "/dashboard/{id}",
+    "tools": [
+      "dashboards_get",
+      "dashboards_data",
+      "dashboards_update"
+    ]
+  },
+  {
+    "template": "/dashboard/{dashboard_id}",
+    "tools": [
+      "dashboards_add_chart"
+    ]
+  },
+  {
+    "template": "/settings/users",
+    "tools": [
+      "users_list",
+      "users_invite",
+      "users_me"
+    ]
+  },
+  {
+    "template": "/settings/users/{id}",
+    "tools": [
+      "users_get"
+    ]
+  },
+  {
+    "template": "/settings/roles-and-permissions",
+    "tools": [
+      "roles_list",
+      "roles_create"
+    ]
+  },
+  {
+    "template": "/settings/roles-and-permissions/role/{role_id}",
+    "tools": [
+      "roles_permissions_add",
+      "roles_permissions_list"
+    ]
+  },
+  {
+    "template": "/files",
+    "tools": [
+      "files_list",
+      "files_get"
+    ]
+  },
+  {
+    "template": "/settings/integrations",
+    "tools": [
+      "integrations_connect",
+      "integrations_connections_list",
+      "integrations_disable",
+      "integrations_enable",
+      "integrations_execute",
+      "integrations_get",
+      "integrations_list",
+      "integrations_oauth_callback_url",
+      "integrations_oauth_configure",
+      "integrations_oauth_status",
+      "integrations_test"
+    ]
+  },
+  {
+    "template": "/settings/menu",
+    "tools": [
+      "menus_add_item",
+      "menus_create",
+      "menus_get",
+      "menus_list",
+      "menus_reorder",
+      "menus_reorder_items",
+      "menus_update",
+      "menus_update_item"
+    ]
+  },
+  {
+    "template": "/integrations/anythinkpay/payments",
+    "tools": [
+      "pay_payments"
+    ]
+  },
+  {
+    "template": "/integrations/anythinkpay/subscriptions",
+    "tools": [
+      "pay_subscriptions_list"
+    ]
+  },
+  {
+    "template": "/integrations/anythinkpay/subscriptions/{id}",
+    "tools": [
+      "pay_subscriptions_get"
+    ]
+  },
+  {
+    "template": "/integrations/anythinkpay/subscriptions/plans",
+    "tools": [
+      "pay_plans_list",
+      "pay_plans_create"
+    ]
+  },
+  {
+    "template": "/integrations/anythinkpay/subscriptions/plans/{id}",
+    "tools": [
+      "pay_plans_get",
+      "pay_plans_update"
+    ]
+  }
+]
