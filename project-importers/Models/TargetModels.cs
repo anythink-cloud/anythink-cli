@@ -13,7 +13,8 @@ public record Entity(
     [property: JsonPropertyName("lock_new_records")] bool LockNewRecords,
     [property: JsonPropertyName("fields")] List<Field>? Fields,
     [property: JsonPropertyName("id")] int? Id,
-    [property: JsonPropertyName("allow_group_scope")] bool AllowGroupScope = false
+    [property: JsonPropertyName("allow_group_scope")] bool AllowGroupScope = false,
+    [property: JsonPropertyName("group_scope_field")] string? GroupScopeField = null
 );
 
 public record Field(
