@@ -13,30 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  check-secrets:
-    name: Check staging secrets are configured
-    runs-on: ubuntu-latest
-    outputs:
-      configured: ${{ steps.check.outputs.configured }}
-    steps:
-      - name: Check required secrets
-        id: check
-        env:
-          URL: ${{ secrets.ANYTHINK_CI_API_URL }}
-          ORG: ${{ secrets.ANYTHINK_CI_ORG_ID }}
-          KEY: ${{ secrets.ANYTHINK_CI_API_KEY }}
-        run: |
-          if [ -n "$URL" ] && [ -n "$ORG" ] && [ -n "$KEY" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Nightly integration skipped: ANYTHINK_CI_* secrets are not set. See CONTRIBUTING.md."
-          fi
-
   integration:
     name: Run CLI against staging
-    needs: check-secrets
-    if: needs.check-secrets.outputs.configured == 'true'
+    if: github.repository == 'anythink-cloud/anythink-cli'
     runs-on: ubuntu-latest
     env:
       ANYTHINK_API_URL: ${{ secrets.ANYTHINK_CI_API_URL }}
@@ -44,6 +23,13 @@ jobs:
       ANYTHINK_API_KEY: ${{ secrets.ANYTHINK_CI_API_KEY }}
       MYANYTHINK_API_URL: ${{ secrets.ANYTHINK_CI_API_URL }}
     steps:
+      - name: Check the staging secrets are set
+        run: |
+          if [ -z "$ANYTHINK_API_URL" ] || [ -z "$ANYTHINK_ORG_ID" ] || [ -z "$ANYTHINK_API_KEY" ]; then
+            echo "::error::Set the ANYTHINK_CI_* secrets to run this test. See CONTRIBUTING.md."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
