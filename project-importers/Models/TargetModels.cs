@@ -13,7 +13,8 @@ public record Entity(
     [property: JsonPropertyName("lock_new_records")] bool LockNewRecords,
     [property: JsonPropertyName("fields")] List<Field>? Fields,
     [property: JsonPropertyName("id")] int? Id,
-    [property: JsonPropertyName("allow_group_scope")] bool AllowGroupScope = false
+    [property: JsonPropertyName("allow_group_scope")] bool AllowGroupScope = false,
+    [property: JsonPropertyName("group_scope_field")] string? GroupScopeField = null
 );
 
 public record Field(
@@ -208,14 +209,16 @@ public record RoleResponse(
     [property: JsonPropertyName("is_active")] bool IsActive,
     [property: JsonPropertyName("anyapi_access")] bool AnyApiAccess = false,
     [property: JsonPropertyName("permissions")] List<Permission>? Permissions = null,
-    [property: JsonPropertyName("is_administrator")] bool IsAdministrator = false
+    [property: JsonPropertyName("is_administrator")] bool IsAdministrator = false,
+    [property: JsonPropertyName("assignable_in_groups")] bool AssignableInGroups = true
 );
 
 public record CreateRoleRequest(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("description")] string? Description = null,
     [property: JsonPropertyName("is_active")] bool IsActive = true,
-    [property: JsonPropertyName("anyapi_access")] bool AnyApiAccess = true
+    [property: JsonPropertyName("anyapi_access")] bool AnyApiAccess = true,
+    [property: JsonPropertyName("assignable_in_groups")] bool AssignableInGroups = true
 );
 
 public record CreatePermissionRequest(
@@ -229,5 +232,6 @@ public record UpdateRolePermissionsRequest(
     [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("is_active")] bool IsActive,
     [property: JsonPropertyName("anyapi_access")] bool AnyApiAccess,
-    [property: JsonPropertyName("permission_ids")] List<int> PermissionIds
+    [property: JsonPropertyName("permission_ids")] List<int> PermissionIds,
+    [property: JsonPropertyName("assignable_in_groups")] bool? AssignableInGroups = null
 );
