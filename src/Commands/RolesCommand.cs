@@ -72,10 +72,12 @@ public class RoleCreateSettings : CommandSettings
 
     [CommandOption("--api-access <BOOL>")]
     [Description("Let the role's users reach data through the API (true/false, default true). Entity permissions only apply when this is on")]
+    [DefaultValue(true)]
     public bool ApiAccess { get; set; } = true;
 
     [CommandOption("--assignable-in-groups <BOOL>")]
     [Description("Let team managers give this role to people in their teams (true/false, default true)")]
+    [DefaultValue(true)]
     public bool AssignableInGroups { get; set; } = true;
 }
 
