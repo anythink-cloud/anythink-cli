@@ -258,6 +258,17 @@ test("expand asks for fullscreen and hides once there", async () => {
   assert.strictEqual(expand.hidden, false);
 });
 
+test("expand sits in its own strip above the dashboard and covers none of it", async () => {
+  const { doc } = await shownView();
+  assert.deepStrictEqual(doc.root.children.map(n => n.tag), ["button", "iframe"]);
+
+  const css = require("node:fs").readFileSync(require.resolve("./view.html"), "utf8");
+  const rule = selector => css.split("\n").find(line => line.startsWith(`${selector}{`));
+  assert.match(rule("#root"), /display:flex;flex-direction:column/);
+  assert.match(rule("iframe"), /flex:1;min-height:0/);
+  assert.doesNotMatch(rule(".expand"), /position|display/);
+});
+
 test("expand is hidden when the host doesn't offer fullscreen", async () => {
   const { doc } = await shownView({ displayModes: ["inline"] });
   const expand = all(doc.root).find(n => n.tag === "button" && text(n) === "Expand");

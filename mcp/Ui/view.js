@@ -259,7 +259,7 @@ function createView(bridge, doc, Channel) {
       ready = false;
       flush();
     });
-    show(frame, expand);
+    show(expand, frame);
   }
 
   function showButton(note) {
