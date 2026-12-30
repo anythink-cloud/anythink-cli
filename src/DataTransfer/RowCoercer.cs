@@ -1,3 +1,4 @@
+using Anythink.ProjectImporters.Models;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -10,7 +11,7 @@ namespace AnythinkCli.DataTransfer;
 internal sealed partial class RowCoercer
 {
     private static readonly HashSet<string> SystemColumns =
-        new(["id", "created_at", "updated_at", "tenant_id", "locked"], StringComparer.Ordinal);
+        new(["id", "created_at", "updated_at", "tenant_id", "locked", "__name"], StringComparer.Ordinal);
     private static readonly string[] IdTypes = ["many-to-many", "file", "user"];
 
     private readonly Dictionary<string, string> _types;

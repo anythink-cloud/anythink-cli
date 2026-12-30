@@ -48,6 +48,16 @@ public class LocalHttpModeTests : McpTestBase, IAsyncLifetime
     }
 
     [Fact]
+    public async Task Initialize_IntroducesAnythink_WithTitleIconAndInstructions()
+    {
+        await using var mcp = await Connect();
+
+        mcp.ServerInfo.Title.Should().Be("Anythink");
+        mcp.ServerInfo.Icons.Should().ContainSingle().Which.Source.Should().Be("https://mcp.anythink.cloud/icon.png");
+        mcp.ServerInstructions.Should().Contain("projects_list");
+    }
+
+    [Fact]
     public async Task ToolsList_IsTheStdioToolSet()
     {
         await using var mcp = await Connect();

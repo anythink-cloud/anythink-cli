@@ -37,7 +37,7 @@ entities_create [write] name junction? lock_records? public? rls?
 entities_delete [destructive] name
 entities_get [read-only] name
 entities_list [read-only]
-entities_update [destructive] name lock_records? public? rls?
+entities_update [destructive] name lock_records? public? rls? team_field? team_reads?
 fields_add [write] entity name default? description? display? indexed? label? multiple? name_field? on_delete? options? public? required? searchable? target? type? unique?
 fields_delete [destructive] entity field_name
 fields_get [read-only] entity field_name
@@ -46,6 +46,29 @@ fields_update [destructive] entity field_name default? description? display? ind
 files_delete [destructive] id
 files_get [read-only] id
 files_list [read-only] limit? page?
+groups_accept [write] token
+groups_code [destructive] group_id role_id
+groups_create [write] name description?
+groups_delete [destructive] group_id
+groups_get [read-only] group_id
+groups_invite [write, open-world] group_id email role_id
+groups_invites_accept [write] invite_id
+groups_invites_approve [write] group_id invite_id role_id?
+groups_invites_decline [destructive] group_id invite_id
+groups_invites_list [read-only] group_id status?
+groups_invites_mine [read-only]
+groups_invites_reject [destructive] invite_id
+groups_invites_revoke [destructive] group_id invite_id
+groups_invites_withdraw [destructive] invite_id
+groups_join [write] code
+groups_list [read-only]
+groups_members_add [write] group_id user_id role_id
+groups_members_list [read-only] group_id
+groups_members_remove [destructive] group_id member_id
+groups_members_update [destructive] group_id member_id role_id
+groups_mine [read-only]
+groups_preview [read-only] token
+groups_update [destructive] group_id description? name?
 integrations_connect [write] provider api_key? name? user_connection?
 integrations_connections_list [read-only] provider?
 integrations_disable [write] connection_id
@@ -95,16 +118,17 @@ pay_subscriptions_check_access [read-only] name status?
 pay_subscriptions_events [read-only] id
 pay_subscriptions_get [read-only] id
 pay_subscriptions_list [read-only] limit? page? status?
-pay_subscriptions_resume [write] id
+pay_subscriptions_resume [destructive] id
 pay_trial_disable [write]
 pay_trial_enable [write]
 pay_trial_status [read-only]
-roles_create [write] name description?
+roles_create [write] name api_access? assignable_in_groups? description?
 roles_delete [destructive] id
 roles_list [read-only]
 roles_permissions_add [write] role_id entity actions?
 roles_permissions_list [read-only] role_id
 roles_permissions_remove [destructive] role_id entity actions?
+roles_update [destructive] id api_access? assignable_in_groups? description? name?
 search_audit [read-only] entity query? sample?
 search_purge [destructive] entity?
 search_query [read-only] text entities? facet? filter? highlight? limit? page? public? sort?
@@ -124,6 +148,7 @@ users_get [read-only] id
 users_invite [write, open-world] email first_name last_name role_id?
 users_list [read-only]
 users_me [read-only]
+users_resend_invite [write] id
 workflows_create [write] name api_route? cron? description? enabled? entity? event? filter? trigger?
 workflows_delete [destructive] id
 workflows_disable [write] id

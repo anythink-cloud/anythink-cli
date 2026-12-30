@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Net;
 using System.Text.Json;
 using AnythinkCli.Client;
@@ -93,6 +94,23 @@ public partial class CliCommandToolTests
         Find(name, CliToolScope.Local).Should().BeNull();
         Find(name, CliToolScope.Internal).Should().BeNull();
         Find(name, CliToolScope.Hosted).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void CreatingAProject_CanChargeTheCardOnFile_SoClaudeAsksFirst()
+    {
+        Tool("projects_create", CliToolScope.Hosted).ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
+        typeof(AnythinkMcp.Tools.ProjectTools).GetMethod(nameof(AnythinkMcp.Tools.ProjectTools.ProjectsCreate))!
+            .GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>()!.Destructive.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(CliToolScope.Local)]
+    [InlineData(CliToolScope.Internal)]
+    [InlineData(CliToolScope.Hosted)]
+    public void ResumingASubscription_ChargesTheCustomersCard_SoClaudeAsksFirst(CliToolScope scope)
+    {
+        Tool("pay_subscriptions_resume", scope).ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
     }
 
     [Theory]
@@ -677,6 +695,7 @@ public partial class CliCommandToolTests
     [InlineData("entities_update", """{"name":"posts","public":false}""", "--public=false")]
     [InlineData("entities_update", """{"name":"posts","rls":false}""", "--rls=false")]
     [InlineData("entities_update", """{"name":"posts","lock_records":false}""", "--lock-records=false")]
+    [InlineData("entities_update", """{"name":"posts","team_reads":true}""", "--team-reads=true")]
     [InlineData("fields_update", """{"entity":"posts","field_name":"title","required":false}""", "--required=false")]
     [InlineData("workflows_step_update", """{"workflow_id":1,"step_id":2,"enabled":false}""", "--enabled=false")]
     public void ABooleanThatCanBeSetEitherWay_IsPassedWithItsValue(string tool, string json, string expected)
@@ -731,6 +750,81 @@ public partial class CliCommandToolTests
         foreach (var name in new[] { "is_public", "enable_rls", "lock_new_records" })
             sent.GetProperty(name).GetBoolean().Should().Be(name != property, name);
     }
+
+    [Fact]
+    public async Task EntitiesUpdate_WithoutTeamReads_SendsNoAllowGroupScope()
+    {
+        JsonElement sent = default;
+        var mock = new MockHttpMessageHandler();
+        mock.When(HttpMethod.Get, $"{ApiUrl}/org/42/entities/posts").Respond("application/json",
+            """{"name":"posts","table_name":"posts","enable_rls":true,"is_public":true,"lock_new_records":true,"allow_group_scope":true,"fields":[]}""");
+        mock.When(HttpMethod.Put, $"{ApiUrl}/org/42/entities/posts").Respond(async req =>
+        {
+            sent = JsonDocument.Parse(await req.Content!.ReadAsStringAsync()).RootElement.Clone();
+            return new HttpResponseMessage { Content = new StringContent("""{"name":"posts","table_name":"posts","fields":[]}""") };
+        });
+
+        var result = await Tool("entities_update").RunAsync(Args(new { name = "posts", rls = false }), Client(mock));
+
+        result.ExitCode.Should().Be(0, result.Output);
+        sent.TryGetProperty("allow_group_scope", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EntitiesUpdate_WithTeamReads_SendsAllowGroupScope()
+    {
+        JsonElement sent = default;
+        var mock = new MockHttpMessageHandler();
+        mock.When(HttpMethod.Get, $"{ApiUrl}/org/42/entities/posts").Respond("application/json",
+            """{"name":"posts","table_name":"posts","enable_rls":true,"is_public":true,"lock_new_records":true,"fields":[]}""");
+        mock.When(HttpMethod.Put, $"{ApiUrl}/org/42/entities/posts").Respond(async req =>
+        {
+            sent = JsonDocument.Parse(await req.Content!.ReadAsStringAsync()).RootElement.Clone();
+            return new HttpResponseMessage { Content = new StringContent("""{"name":"posts","table_name":"posts","fields":[]}""") };
+        });
+
+        var result = await Tool("entities_update").RunAsync(Args(new { name = "posts", team_reads = true }), Client(mock));
+
+        result.ExitCode.Should().Be(0, result.Output);
+        sent.GetProperty("allow_group_scope").GetBoolean().Should().BeTrue();
+        sent.GetProperty("enable_rls").GetBoolean().Should().BeTrue();
+    }
+
+    private static async Task<JsonElement> EntitiesUpdateSends(object args)
+    {
+        JsonElement sent = default;
+        var mock = new MockHttpMessageHandler();
+        mock.When(HttpMethod.Get, $"{ApiUrl}/org/42/entities/posts").Respond("application/json",
+            """{"name":"posts","table_name":"posts","enable_rls":true,"is_public":true,"lock_new_records":true,"group_scope_field":"team_group_id","fields":[]}""");
+        mock.When(HttpMethod.Put, $"{ApiUrl}/org/42/entities/posts").Respond(async req =>
+        {
+            sent = JsonDocument.Parse(await req.Content!.ReadAsStringAsync()).RootElement.Clone();
+            return new HttpResponseMessage { Content = new StringContent("""{"name":"posts","table_name":"posts","fields":[]}""") };
+        });
+
+        var result = await Tool("entities_update").RunAsync(Args(args), Client(mock));
+
+        result.ExitCode.Should().Be(0, result.Output);
+        return sent;
+    }
+
+    [Fact]
+    public async Task EntitiesUpdate_WithTeamField_SendsGroupScopeField() =>
+        (await EntitiesUpdateSends(new { name = "posts", team_field = "team_group_id" }))
+            .GetProperty("group_scope_field").GetString().Should().Be("team_group_id");
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("None")]
+    [InlineData("NONE")]
+    public async Task EntitiesUpdate_WithTeamFieldNone_ClearsIt_InAnyCase(string none) =>
+        (await EntitiesUpdateSends(new { name = "posts", team_field = none }))
+            .GetProperty("group_scope_field").GetString().Should().BeEmpty();
+
+    [Fact]
+    public async Task EntitiesUpdate_WithoutTeamField_SendsNoGroupScopeField() =>
+        (await EntitiesUpdateSends(new { name = "posts", rls = false }))
+            .TryGetProperty("group_scope_field", out _).Should().BeFalse();
 
     [Fact]
     public async Task FieldsUpdate_FalseIsSentAsFalse()
@@ -818,11 +912,41 @@ public partial class CliCommandToolTests
         result.Output.Should().Contain("400").And.Contain("entity name taken");
     }
 
+    // ── Rule: Claude's connector doesn't generate images, video or audio (directory policy) ──
+
+    [Theory]
+    [InlineData("generate-image")]
+    [InlineData("generate-video")]
+    [InlineData("generate-speech")]
+    public async Task HostedConnector_RefusesMediaGeneration_BeforeAnythingIsSent(string operation)
+    {
+        var mock = new MockHttpMessageHandler();
+        var sent = AnyRequest(mock);
+
+        var result = await Tool("integrations_execute", CliToolScope.Hosted)
+            .RunAsync(Args(new { provider = "openai", operation, inputs = """{"prompt":"a red bicycle"}""" }), Client(mock));
+
+        mock.GetMatchCount(sent).Should().Be(0);
+        result.ExitCode.Should().Be(1);
+        result.Output.Should().Contain("doesn't generate images, video or audio");
+    }
+
+    [Fact]
+    public void HostedConnector_StillRunsOtherAiOperations_AndTheLocalToolIsUnchanged()
+    {
+        Tool("integrations_execute", CliToolScope.Hosted).BuildArgs(Args(new { provider = "openai", operation = "analyse-image" }))
+            .Should().Contain("analyse-image");
+        Tool("integrations_execute", CliToolScope.Local).BuildArgs(Args(new { provider = "openai", operation = "generate-image" }))
+            .Should().Contain("generate-image");
+    }
+
     // ── Rule: output is capped, with a hint to narrow the query ────────────────
+
+    private const int ClaudeResultLimit = 150_000;
 
     [Theory]
     [MemberData(nameof(RemoteScopes))]
-    public async Task Output_BeyondTheCap_IsCutOffWithAHint(CliToolScope scope)
+    public async Task Output_BeyondTheCap_IsCutOffWithAHint_InsideClaudesResultLimit(CliToolScope scope)
     {
         var items = string.Join(',', Enumerable.Range(1, 4000).Select(i => $$"""{"id":{{i}},"title":"{{new string('x', 100)}}"}"""));
         var mock = new MockHttpMessageHandler();
@@ -833,8 +957,8 @@ public partial class CliCommandToolTests
 
         result.ExitCode.Should().Be(0);
         result.Output.Should().EndWith("to see the rest.]");
-        result.Output.Length.Should().BeLessThan(CliRunner.MaxOutputCharacters + 300);
-        result.Output.Should().Contain("Output cut off at 200,000 characters");
+        result.Output.Length.Should().BeLessThan(ClaudeResultLimit);
+        result.Output.Should().Contain("Output cut off at 100,000 characters");
     }
 
     [Fact]

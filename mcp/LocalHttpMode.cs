@@ -16,7 +16,7 @@ public static class LocalHttpMode
         builder.Services.AddSingleton(factory);
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Limits.MaxRequestBodySize = HostedMode.MaxRequestBodyBytes);
         builder.Services
-            .AddMcpServer(server => server.ServerInfo = new() { Name = "anythink", Version = "1.0.0" })
+            .AddMcpServer(server => ServerIdentity.Apply(server))
             .WithToolsFromAssembly()
             .WithTools(CliCommandTool.All(CliToolScope.Local))
             .WithHttpTransport(http => http.SessionMode = HttpServerSessionMode.Stateless);

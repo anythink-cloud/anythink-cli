@@ -18,7 +18,8 @@ public class LogoutCommand : Command<LogoutSettings>
     public override int Execute(CommandContext context, LogoutSettings settings)
     {
         var config = ConfigService.Load();
-        var key = settings.Profile ?? config.DefaultProfile;
+        // Program.cs strips --profile <name> or -p <name> before Spectre binds the settings.
+        var key = settings.Profile ?? ProfileContext.Current ?? config.DefaultProfile;
 
         if (string.IsNullOrEmpty(key) || !config.Profiles.ContainsKey(key))
         {

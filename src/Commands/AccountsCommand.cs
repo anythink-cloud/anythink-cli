@@ -350,7 +350,7 @@ public class AccountsDirectoriesAddSettings : CommandSettings
     public string? AccountId { get; set; }
 }
 
-[CommandGuide("Starts connecting a Microsoft Entra ID directory to the billing account. It returns a Microsoft admin-consent link: an administrator of that directory (Global, Application or Cloud Application Administrator) opens it and approves Anythink, and the approval finishes in My Anythink, signed in as the Owner who started it. Staff in that directory can then sign in with Microsoft and join the account at the chosen level. Needs the account's Owner; a directory can belong to one account only.")]
+[CommandGuide("Starts connecting a Microsoft Entra ID directory to the billing account. It returns a Microsoft admin-consent link: an administrator of that directory (Global or Privileged Role Administrator) opens it, approves Anythink and signs in to Microsoft, and the approval finishes in My Anythink, signed in as the Owner who started it. Staff in that directory can then sign in with Microsoft and join the account at the chosen level. Needs the account's Owner; a directory can belong to one account only.")]
 public class AccountsDirectoriesAddCommand : BasePlatformCommand<AccountsDirectoriesAddSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, AccountsDirectoriesAddSettings settings)
@@ -398,7 +398,7 @@ public class AccountsDirectoriesRemoveSettings : CommandSettings
     public bool Yes { get; set; }
 }
 
-[CommandGuide("Disconnects a Microsoft Entra ID directory from the billing account. Nobody from that directory can sign in with Microsoft afterwards; people who already joined keep their account access until it is removed.")]
+[CommandGuide("Disconnects a Microsoft Entra ID directory from the billing account. Nobody from that directory can sign in with Microsoft afterwards, and people who joined the account through it lose their access at once. Refused if that would leave the account without an Owner.")]
 public class AccountsDirectoriesRemoveCommand : BasePlatformCommand<AccountsDirectoriesRemoveSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, AccountsDirectoriesRemoveSettings settings)
@@ -409,7 +409,7 @@ public class AccountsDirectoriesRemoveCommand : BasePlatformCommand<AccountsDire
             return 1;
         }
         if (!settings.Yes &&
-            !AnsiConsole.Confirm($"Stop Microsoft sign-in for directory [bold]{tenantId}[/]?", defaultValue: false))
+            !AnsiConsole.Confirm($"Stop Microsoft sign-in for directory [bold]{tenantId}[/]? Everyone who joined the account through it loses access at once.", defaultValue: false))
         {
             Renderer.Info("Cancelled.");
             return 0;

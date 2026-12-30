@@ -28,10 +28,7 @@ static async Task RunStdioServer(string? profile)
     {
         services.AddSingleton(new McpClientFactory(profile));
         services
-            .AddMcpServer(server =>
-            {
-                server.ServerInfo = new() { Name = "anythink", Version = "1.0.0" };
-            })
+            .AddMcpServer(server => ServerIdentity.Apply(server))
             .WithStdioServerTransport()
             .WithToolsFromAssembly()
             .WithTools(CliCommandTool.All(CliToolScope.Local));

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using System.Text.Json;
 using AnythinkCli.Commands;
 
 namespace AnythinkMcp.Cli;
@@ -24,9 +26,9 @@ public static class CliToolPolicy
         ["accounts create"] = "Create a billing account: the organisation that owns projects and pays for them. Check accounts_list first, as most people need only one.",
         ["plans"] = "List the plans a project can be created on, with each plan's id, price and limits. Use a plan's id as plan_id in projects_create.",
         ["projects create"] = "Create a new project in a billing account. A paid plan is billed to the account, which needs a payment method. The project takes about a minute to set up, then appears in projects_list.",
-        ["projects delete"] = "Permanently delete a project and all its data. This can't be undone.",
+        ["projects delete"] = "Permanently delete a project and all its data. This can't be undone. Takes the full project id from projects_list, plus account_id when you have more than one account.",
         ["accounts directories list"] = "List the Microsoft Entra ID directories connected to a billing account, with the access level new people get.",
-        ["accounts directories remove"] = "Disconnect a Microsoft Entra ID directory from a billing account, so nobody from it can sign in with Microsoft."
+        ["accounts directories remove"] = "Disconnect a Microsoft Entra ID directory from a billing account, and end the access to the account that people got by signing in through it."
     };
 
     private static readonly Dictionary<string, (string Name, string Description, bool Required)> AccountParameters = new()
@@ -84,6 +86,8 @@ public static class CliToolPolicy
             "workflows create name",
             "roles create name",
             "users invite email",
+            "groups create name",
+            "groups invite email",
             "users invite first_name",
             "users invite last_name",
             "projects create name",
@@ -152,12 +156,18 @@ public static class CliToolPolicy
         "upload",
         "seed",
         "invite",
+        "resend-invite",
         "trigger",
-        "execute"
+        "execute",
+        "join",
+        "accept",
+        "approve"
     ];
 
     // Import adds records; export only writes a local file and refuses to overwrite one without --force, so neither destroys project data.
     private static readonly string[] AdditiveCommands = ["data import", "data export", "pay offers user-code"];
+
+    private static readonly string[] ChargingCommands = ["projects create", "pay subscriptions resume"];
 
     private static readonly HashSet<string> OpenWorldVerbs = ["execute", "trigger", "invite"];
 
@@ -179,12 +189,9 @@ public static class CliToolPolicy
             ? description
             : command.Description;
         var parts = new List<string> { Sentence(summary) };
-        if (command.Guide.Length > 0)
-            parts.Add(command.Guide);
+        parts.Add(ScopedGuide(command.Guide, scope));
         if (command.Parameters.Any(p => p.Token == "--json"))
             parts.Add("Returns JSON.");
-        if (IsDestructive(command, scope))
-            parts.Add("It changes or deletes existing data, so check with the user before running it.");
         return string.Join(' ', parts.Where(part => part.Length > 0));
     }
 
@@ -204,6 +211,12 @@ public static class CliToolPolicy
             .Select(scope => new Lazy<HashSet<string>>(() =>
                 CliCommandModel.All.Where(c => Includes(c, scope)).Select(c => c.ToolName).ToHashSet()))
             .ToArray();
+
+    private static readonly Lazy<HashSet<string>> AnyToolName = new(() => CliCommandModel.All.Select(c => c.ToolName).ToHashSet());
+
+    private static string ScopedGuide(string guide, CliToolScope scope) =>
+        string.Join(' ', Regex.Split(guide, @"(?<=\.)\s+").Where(sentence => Regex.Matches(sentence, "`([a-z_]+)`")
+            .All(m => !AnyToolName.Value.Contains(m.Groups[1].Value) || ToolNames[(int)scope].Value.Contains(m.Groups[1].Value))));
 
     private static CliParameter WithIdSource(CliCommand command, CliParameter parameter, CliToolScope scope)
     {
@@ -243,9 +256,15 @@ public static class CliToolPolicy
         || (IsRemote(scope) && ReadOnlyRemotely.Contains(command.Key));
 
     public static bool IsDestructive(CliCommand command, CliToolScope scope) =>
-        !IsReadOnly(command, scope) && !AdditiveVerbs.Contains(command.Verb) && !AdditiveCommands.Contains(command.Key);
+        !IsReadOnly(command, scope) && (ChargingCommands.Contains(command.Key) || (!AdditiveVerbs.Contains(command.Verb) && !AdditiveCommands.Contains(command.Key)));
 
     public static bool IsOpenWorld(CliCommand command) => OpenWorldVerbs.Contains(command.Verb);
+
+    // Claude's connector directory doesn't accept AI image, video or audio generation.
+    public static bool GeneratesMedia(CliCommand command, CliToolScope scope, IReadOnlyDictionary<string, JsonElement> values) =>
+        scope == CliToolScope.Hosted && command.Key == "integrations execute"
+        && values.TryGetValue("operation", out var operation)
+        && Regex.IsMatch(operation.ToString(), "^generate-(image|video|audio|speech|voice|music)", RegexOptions.IgnoreCase);
 
     private static bool Matches(string key, IEnumerable<string> prefixes) =>
         prefixes.Any(prefix => key == prefix || key.StartsWith(prefix + " ", StringComparison.Ordinal));

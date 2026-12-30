@@ -1,3 +1,4 @@
+using Anythink.ProjectImporters.Models;
 using AnythinkCli.Models;
 using AnythinkCli.Output;
 using Spectre.Console;
@@ -8,7 +9,7 @@ namespace AnythinkCli.Commands;
 
 // ── roles list ────────────────────────────────────────────────────────────────
 
-[CommandGuide("Lists the project's roles with id, name, description and whether each is active. Access works through roles: each user holds one role, and a role grants actions (read, create, update, delete) per entity. Use `roles_permissions_list` to see what one role grants.")]
+[CommandGuide("Lists the project's roles with id, name, description, whether each is active, whether it has API access (without it, the role's entity permissions never apply and its users get 403 on data calls) and whether team managers may give it in their teams. Access works through roles: each user holds one role, and a role grants actions (read, create, update, delete) per entity. Use `roles_permissions_list` to see what one role grants.")]
 public class RolesListCommand : BaseCommand<EmptySettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, EmptySettings settings)
@@ -33,14 +34,16 @@ public class RolesListCommand : BaseCommand<EmptySettings>
 
             Renderer.Header($"Roles ({roles.Count})");
 
-            var table = Renderer.BuildTable("ID", "Name", "Description", "Active");
+            var table = Renderer.BuildTable("ID", "Name", "Description", "Active", "API access", "In teams");
             foreach (var r in roles.OrderBy(x => x.Id))
             {
                 Renderer.AddRow(table,
                     r.Id.ToString(),
                     r.Name,
                     r.Description,
-                    r.IsActive ? "yes" : "no"
+                    r.IsActive ? "yes" : "no",
+                    r.AnyApiAccess ? "yes" : "no",
+                    r.AssignableInGroups ? "yes" : "no"
                 );
             }
 
@@ -66,9 +69,19 @@ public class RoleCreateSettings : CommandSettings
     [CommandOption("--description <DESC>")]
     [Description("Optional description")]
     public string? Description { get; set; }
+
+    [CommandOption("--api-access <BOOL>")]
+    [Description("Let the role's users reach data through the API (true/false, default true). Entity permissions only apply when this is on")]
+    [DefaultValue(true)]
+    public bool ApiAccess { get; set; } = true;
+
+    [CommandOption("--assignable-in-groups <BOOL>")]
+    [Description("Let team managers give this role to people in their teams (true/false, default true)")]
+    [DefaultValue(true)]
+    public bool AssignableInGroups { get; set; } = true;
 }
 
-[CommandGuide("Adds a role with no entity permissions yet, so its users can't reach any data until you grant actions with `roles_permissions_add`. Then give it to people by passing its id as role_id to `users_invite`. Role names must be unique in the project.")]
+[CommandGuide("Adds a role with API access on (set api_access false to turn it off) and no entity permissions yet, so its users can't reach any data until you grant actions with `roles_permissions_add`. Then give it to people by passing its id as role_id to `users_invite`. Role names must be unique in the project.")]
 public class RolesCreateCommand : BaseCommand<RoleCreateSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, RoleCreateSettings settings)
@@ -84,13 +97,78 @@ public class RolesCreateCommand : BaseCommand<RoleCreateSettings>
                 {
                     role = await client.CreateRoleAsync(new CreateRoleRequest(
                         settings.Name,
-                        settings.Description
+                        settings.Description,
+                        AnyApiAccess: settings.ApiAccess,
+                        AssignableInGroups: settings.AssignableInGroups
                     ));
                 });
 
             Renderer.Success($"Role [#F97316]{Markup.Escape(role!.Name)}[/] created.");
             Renderer.KeyValue("ID", role.Id.ToString());
             Renderer.KeyValue("Active", role.IsActive ? "yes" : "no");
+            Renderer.KeyValue("API access", role.AnyApiAccess ? "yes" : "no");
+            Renderer.KeyValue("Given in teams", role.AssignableInGroups ? "yes" : "no");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            HandleError(ex);
+            return 1;
+        }
+    }
+}
+
+// ── roles update ──────────────────────────────────────────────────────────────
+
+public class RoleUpdateSettings : CommandSettings
+{
+    [CommandArgument(0, "<ID>")]
+    [Description("Role ID")]
+    public int Id { get; set; }
+
+    [CommandOption("--name <NAME>")]
+    [Description("New role name")]
+    public string? Name { get; set; }
+
+    [CommandOption("--description <DESC>")]
+    [Description("New description")]
+    public string? Description { get; set; }
+
+    [CommandOption("--api-access <BOOL>")]
+    [Description("Let the role's users reach data through the API (true/false)")]
+    public bool? ApiAccess { get; set; }
+
+    [CommandOption("--assignable-in-groups <BOOL>")]
+    [Description("Let team managers give this role to people in their teams (true/false)")]
+    public bool? AssignableInGroups { get; set; }
+}
+
+[CommandGuide("Changes a role's name, description, API access or whether team managers may give it in their teams, keeping its permissions and active state; only what you pass changes. Turn api_access on for a role whose users get 403 on data calls: without it the role's entity permissions never apply. Turn assignable_in_groups off to take a role out of the team invite and role pickers.")]
+public class RolesUpdateCommand : BaseCommand<RoleUpdateSettings>
+{
+    public override async Task<int> ExecuteAsync(CommandContext context, RoleUpdateSettings settings)
+    {
+        try
+        {
+            var client = GetClient();
+            var role = await client.GetRoleAsync(settings.Id)
+                ?? throw new Anythink.ProjectImporters.AnythinkException($"Role {settings.Id} not found.", 404);
+
+            var apiAccess = settings.ApiAccess ?? role.AnyApiAccess;
+            var inTeams = settings.AssignableInGroups ?? role.AssignableInGroups;
+            await client.UpdateRoleWithPermissionsAsync(settings.Id,
+                new UpdateRolePermissionsRequest(
+                    settings.Name ?? role.Name,
+                    settings.Description ?? role.Description,
+                    role.IsActive,
+                    apiAccess,
+                    (role.Permissions ?? []).Select(p => p.Id).ToList(),
+                    inTeams));
+
+            Renderer.Success($"Role [#F97316]{settings.Id}[/] updated.");
+            Renderer.KeyValue("Name", settings.Name ?? role.Name);
+            Renderer.KeyValue("API access", apiAccess ? "yes" : "no");
+            Renderer.KeyValue("Given in teams", inTeams ? "yes" : "no");
             return 0;
         }
         catch (Exception ex)
@@ -244,7 +322,7 @@ public class RolesPermissionsAddCommand : BaseCommand<RolePermissionsAddSettings
             int? entityId = await TryResolveEntityIdAsync(client, settings.Entity);
 
             var role = await client.GetRoleAsync(settings.RoleId)
-                ?? throw new AnythinkCli.Client.AnythinkException($"Role {settings.RoleId} not found.", 404);
+                ?? throw new Anythink.ProjectImporters.AnythinkException($"Role {settings.RoleId} not found.", 404);
 
             var permIds = (role.Permissions ?? []).Select(p => p.Id).ToList();
 
@@ -303,7 +381,7 @@ public class RolesPermissionsAddCommand : BaseCommand<RolePermissionsAddSettings
             var entity = await client.GetEntityAsync(entityName);
             return entity.Id;
         }
-        catch (AnythinkCli.Client.AnythinkException ex) when (ex.StatusCode == 404)
+        catch (Anythink.ProjectImporters.AnythinkException ex) when (ex.StatusCode == 404)
         {
             return null;
         }
@@ -350,7 +428,7 @@ public class RolesPermissionsRemoveCommand : BaseCommand<RolePermissionsRemoveSe
             int? entityId = await RolesPermissionsAddCommand.TryResolveEntityIdAsync(client, settings.Entity);
 
             var role = await client.GetRoleAsync(settings.RoleId)
-                ?? throw new AnythinkCli.Client.AnythinkException($"Role {settings.RoleId} not found.", 404);
+                ?? throw new Anythink.ProjectImporters.AnythinkException($"Role {settings.RoleId} not found.", 404);
 
             var permIds = (role.Permissions ?? []).Select(p => p.Id).ToList();
 

@@ -141,6 +141,8 @@ Configuration is via environment variables:
 | `MCP_ALLOW_LOOPBACK_INSTANCE` | no | Set to `true` for local development to accept loopback `instance_url` values (and `X-Instance-Url` on the internal API). Only allowed when `ASPNETCORE_ENVIRONMENT=Development`; otherwise the server refuses to start. |
 | `MCP_INTERNAL_BIND` | no | Address the internal REST port listens on. Defaults to `127.0.0.1`. Any non-loopback address requires `MCP_INTERNAL_TOKEN`. |
 | `MCP_INTERNAL_TOKEN` | when bound beyond loopback | Shared secret internal callers send in the `X-Internal-Token` header on `/tools` and `/tools/call`. |
+| `MCP_UI_DASHBOARDS` | no | Turns on the in-chat dashboard view. Comma-separated `<instance origin>=<dashboard origin>` pairs (https origins, no path); the dashboard origins are the only ones Claude may frame. |
+| `MCP_UI_MY_ANYTHINK_URL` | no | https origin of My Anythink, shown for account-level views when the in-chat dashboard is on. |
 | `MCP_PORT` | no | Public port serving `/mcp` and the OAuth metadata. Defaults to `5300` (or pass `--port`). |
 | `MCP_INTERNAL_PORT` | no | Port serving the internal REST API described below. Defaults to `5301` (or pass `--internal-port`). |
 
@@ -173,7 +175,7 @@ commands that sign in, switch profiles, use the local machine (opening a browser
 or reading and writing local files), call arbitrary routes (`fetch`) or create API
 keys. Positional values can't contain `/`, `..`, `?` or `#` (free-text arguments such as
 search text and names excepted), every request is checked to stay under the project's
-API root, tool output is cut off at 200,000 characters, and an upstream error is reported
+API root, tool output is cut off at 100,000 characters (Claude takes about 150,000), and an upstream error is reported
 by status only. Tools run as the signed-in user, so their role in the project decides
 what each call can do.
 
@@ -188,7 +190,7 @@ connection's own token and never this server's saved login:
 | `accounts_list` | List your billing accounts, with their ids | read-only |
 | `accounts_create` | Create a billing account (`name`, `email`, optional `currency`) | additive |
 | `plans` | List the plans a project can use, with their ids | read-only |
-| `projects_create` | Create a project (`name`, `plan_id`, optional `region`, `description`, `account_id`) | additive |
+| `projects_create` | Create a project (`name`, `plan_id`, optional `region`, `description`, `account_id`) | destructive (a paid plan charges the card on file) |
 | `projects_delete` | Delete a project by its full id (`id`, optional `account_id`) | destructive |
 
 These tools take no `project` argument, work on both one-project and all-projects connections, and never prompt.
