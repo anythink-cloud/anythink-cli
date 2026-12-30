@@ -45,12 +45,13 @@ public class AuthToolsTests : McpTestBase
     [Fact]
     public async Task SocialLogin_WhenThePlatformCannotBeReached_NamesTheProviderAndSavesNoToken()
     {
-        ConfigService.SavePlatform(new PlatformConfig { MyAnythinkOrgId = "42", MyAnythinkUrl = "http://localhost:1" });
+        ConfigService.SaveAndActivatePlatform("local", new PlatformConfig { MyAnythinkOrgId = "42", MyAnythinkUrl = "http://localhost:1" });
+        new Uri(ConfigService.ResolvePlatform().MyAnythinkUrl).IsLoopback.Should().BeTrue();
         var tools = new AuthTools(CreateFactory(new MockHttpMessageHandler()));
 
         (await tools.LoginMicrosoft()).Should().StartWith("Microsoft sign-in failed:");
         (await tools.LoginGoogle()).Should().StartWith("Google sign-in failed:");
-        ConfigService.GetPlatform()!.Token.Should().BeNullOrEmpty();
+        ConfigService.ResolvePlatform().Token.Should().BeNullOrEmpty();
     }
 
     // ── Login ───────────────────────────────────────────────────────────────────

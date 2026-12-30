@@ -41,13 +41,14 @@ public class SocialAuthFlowTests
             ConfigService.ConfigDirOverride = dir.FullName;
             try
             {
-                ConfigService.SavePlatform(eff);
+                ConfigService.SaveAndActivatePlatform("local", eff);
+                new Uri(ConfigService.ResolvePlatform().MyAnythinkUrl).IsLoopback.Should().BeTrue();
                 var (code, output) = await CommandRunner.RunAsync(new MockHttpMessageHandler(), () =>
                     new PlatformLoginCommand().ExecuteAsync(null!, new PlatformLoginSettings { Google = provider == "google", Microsoft = provider == "microsoft" }));
 
                 code.Should().Be(1);
                 output.Should().Contain($"Opening browser for {name} sign-in");
-                ConfigService.GetPlatform()!.Token.Should().BeNullOrEmpty();
+                ConfigService.ResolvePlatform().Token.Should().BeNullOrEmpty();
             }
             finally
             {
