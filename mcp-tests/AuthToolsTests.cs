@@ -42,6 +42,17 @@ public class AuthToolsTests : McpTestBase
         result.Should().Contain("Account created");
     }
 
+    [Fact]
+    public async Task SocialLogin_WhenThePlatformCannotBeReached_NamesTheProviderAndSavesNoToken()
+    {
+        ConfigService.SavePlatform(new PlatformConfig { MyAnythinkOrgId = "42", MyAnythinkUrl = "http://localhost:1" });
+        var tools = new AuthTools(CreateFactory(new MockHttpMessageHandler()));
+
+        (await tools.LoginMicrosoft()).Should().StartWith("Microsoft sign-in failed:");
+        (await tools.LoginGoogle()).Should().StartWith("Google sign-in failed:");
+        ConfigService.GetPlatform()!.Token.Should().BeNullOrEmpty();
+    }
+
     // ── Login ───────────────────────────────────────────────────────────────────
 
     [Fact]
