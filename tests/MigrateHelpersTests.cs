@@ -378,9 +378,9 @@ public class MigrateCommandTests : IDisposable
         Directory.Delete(_config, true);
     }
 
-    private Task<int> Migrate(bool dryRun) =>
+    private Task<int> Migrate(bool dryRun, bool workflows = false) =>
         new MigrateCommand { ClientFactory = key => new AnythinkCli.Client.AnythinkClient(key == "src" ? "1" : "2", Host, new HttpClient(_api)) }
-            .ExecuteAsync(null!, new MigrateSettings { From = "src", To = "dst", DryRun = dryRun });
+            .ExecuteAsync(null!, new MigrateSettings { From = "src", To = "dst", DryRun = dryRun, IncludeWorkflows = workflows });
 
     [Fact]
     public async Task Migrate_WithoutIncludeFlags_CopiesEntitiesWithSearchableFieldsOptionsAndFullPermissions()
@@ -395,6 +395,31 @@ public class MigrateCommandTests : IDisposable
         _permissions.Select(b => JsonNode.Parse(b)!["name"]!.GetValue<string>())
             .Should().Equal("albums:create", "albums:update", "albums:delete");
     }
+
+    [Fact]
+    public async Task Migrate_FinishesEachWorkflowBeforeTheNext_AndLeavesOnlyOnesThatRunOthersToLast()
+    {
+        string[] names = ["", "Alert", "Email", "Text"];
+        string Source(int id, string step) => $$"""{"id":{{id}},"name":"{{names[id]}}","enabled":true,"triggers":[],"steps":[{"id":1,"key":"k","name":"k","is_start_step":true,{{step}}}]}""";
+        var sources = new[] { Source(1, "\"action\":\"RunWorkflow\",\"parameters\":{\"workflow_id\":3}"), Source(2, "\"action\":\"RunScript\""), Source(3, "\"action\":\"RunScript\"") };
+        _api.ReplyWith(HttpMethod.Get, $"{Host}/org/1/workflows", $"[{string.Join(",", sources)}]");
+        _api.ReplyWith(HttpMethod.Get, $"{Host}/org/2/workflows", "[]");
+        var order = new List<string>();
+        foreach (var id in new[] { 1, 2, 3 })
+        {
+            _api.ReplyWith(HttpMethod.Get, $"{Host}/org/1/workflows/{id}", sources[id - 1]);
+            _api.When(HttpMethod.Post, $"{Host}/org/2/workflows").WithPartialContent(names[id])
+                .Respond(_ => { order.Add(names[id]); return Json($$"""{"id":{{id + 50}},"name":"{{names[id]}}"}"""); });
+            _api.When(HttpMethod.Post, $"{Host}/org/2/workflows/{id + 50}/steps")
+                .Respond(async request => { order.Add($"{names[id]} step {JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["parameters"]?["workflow_id"]}".Trim()); return Json("""{"id":9,"key":"k","name":"k"}"""); });
+        }
+
+        (await Migrate(dryRun: false, workflows: true)).Should().Be(0);
+
+        order.Should().Equal("Alert", "Email", "Email step", "Text", "Text step", "Alert step 53");
+    }
+
+    private static HttpResponseMessage Json(string body) => new() { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
 
     [Fact]
     public async Task Migrate_DryRun_SendsNoWrites()

@@ -45,7 +45,7 @@ public static class WorkflowJson
     private static readonly HashSet<string> TriggerStorage = ["tenant_id", "workflow_id", "config_json"];
 
     // Definition for `workflows export`: no ids at all, links by step key.
-    public static string ForExport(string rawWorkflowJson)
+    public static string ForExport(string rawWorkflowJson, List<Workflow> others)
     {
         using var doc = JsonDocument.Parse(rawWorkflowJson);
         var root = doc.RootElement;
@@ -70,6 +70,12 @@ public static class WorkflowJson
         {
             if (LinkedKey(source, "on_success_step_id", idToKey) is { } onSuccess) step["on_success"] = onSuccess;
             if (LinkedKey(source, "on_failure_step_id", idToKey) is { } onFailure) step["on_failure"] = onFailure;
+            if (step["action"] is "RunWorkflow" && step.GetValueOrDefault("parameters") is Dictionary<string, object?> settings
+                && others.Find(w => settings.GetValueOrDefault("workflow_id") is double id && w.Id == id) is { } target)
+            {
+                settings.Remove("workflow_id");
+                settings["workflow"] = target.Name;
+            }
         });
         exported["steps"] = steps;
 
