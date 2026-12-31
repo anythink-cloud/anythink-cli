@@ -1381,7 +1381,7 @@ public class WorkflowStepDeleteSettings : CommandSettings
     public bool Yes { get; set; }
 }
 
-[CommandGuide("The API refuses to delete a step that other steps still point to through on_success or on_failure, so re-point those with `workflows_step_link` first, or through a Switch's cases or a Loop, so re-point those with `workflows_step_update`. Deleting the start step leaves the workflow with no entry point until a new step is added with start.")]
+[CommandGuide("The API refuses to delete a step that others still point to. Re-point on_success and on_failure with `workflows_step_link`, and a Switch's cases or a Loop's first step with `workflows_step_update`. Deleting the start step leaves the workflow with no entry point until a new step is added with start.")]
 public class WorkflowsStepDeleteCommand : BaseCommand<WorkflowStepDeleteSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, WorkflowStepDeleteSettings settings)
