@@ -284,6 +284,30 @@ public class DataExportTests
 
     // ── Exit codes ───────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData("json", "o.json")]
+    [InlineData("jsonl", "o.jsonl")]
+    public async Task Export_ThenImport_IgnoresTheNameColumnTheApiAddsToEveryRecord(string formatName, string fileName)
+    {
+        var format = formatName == "json" ? DataFormat.Json : DataFormat.Jsonl;
+        using var dir = new TempDir();
+        var echo = new FakeApi
+        {
+            OnGetItems = _ => FakeApi.Json(HttpStatusCode.OK,
+                """{"items":[{"id":1,"created_at":"2024-01-01T00:00:00Z","name":"Ada","__name":"Ada"}],"has_next_page":false}""")
+        };
+        await DataExportRunner.RunAsync(echo.Client(), Opts(dir.File(fileName), format));
+
+        var imported = new FakeApi();
+        var result = await new DataImportRunner(imported.Client(), (_, _) => Task.CompletedTask)
+            .RunAsync(new DataImportOptions("customers", dir.File(fileName), Yes: true));
+
+        result.Created.Should().Be(1);
+        result.Problems.Should().BeEmpty();
+        JsonNode.Parse(imported.Posted.Single())!.AsObject().Select(kv => kv.Key).Should().Equal("name");
+        result.Notes.Should().ContainSingle(n => n.StartsWith("ignored system columns:")).Which.Should().Contain("__name");
+    }
+
     [Fact]
     public async Task Import_ThenExport_RoundTripsAwkwardCsvCellsLosslessly()
     {

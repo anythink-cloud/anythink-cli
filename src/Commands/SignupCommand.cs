@@ -95,6 +95,11 @@ public class PlatformLoginSettings : CommandSettings
     [Description("Profile name to save as (default: org ID)")]
     public string? Profile { get; set; }
 
+    // Spectre binds --profile=<name>. Program.cs handles --profile <name> and -p <name>,
+    // where an empty name means none, as it does for GetClient.
+    internal string? ProfileName =>
+        Profile ?? (ProfileContext.Current is { Length: > 0 } name ? name : null);
+
     [CommandOption("--base-url <URL>")]
     [Description("Override API base URL for this profile")]
     public string? BaseUrl { get; set; }
@@ -120,7 +125,7 @@ public class PlatformLoginCommand : BasePlatformCommand<PlatformLoginSettings>
         if (!string.IsNullOrEmpty(settings.OrgId) &&
             (!string.IsNullOrEmpty(settings.Token) || !string.IsNullOrEmpty(settings.ApiKey)))
         {
-            var profileKey = settings.Profile ?? settings.OrgId;
+            var profileKey = settings.ProfileName ?? settings.OrgId;
 
             ConfigService.SaveProfile(profileKey, new CliProfile
             {
@@ -167,7 +172,7 @@ public class PlatformLoginCommand : BasePlatformCommand<PlatformLoginSettings>
             // so entity/migrate commands can use the JWT without needing 'projects use'.
             if (!string.IsNullOrEmpty(settings.OrgId))
             {
-                var profileKey = settings.Profile ?? settings.OrgId;
+                var profileKey = settings.ProfileName ?? settings.OrgId;
                 ConfigService.SaveProfile(profileKey, new CliProfile
                 {
                     OrgId = settings.OrgId,
