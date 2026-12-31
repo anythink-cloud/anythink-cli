@@ -359,11 +359,11 @@ public class WorkflowStepUpdateSettings : CommandSettings
     public string? Name { get; set; }
 
     [CommandOption("--enabled")]
-    [Description("Enable this step")]
+    [Description("Turn this step on, or off with --enabled=false")]
     public bool? Enabled { get; set; }
 }
 
-[CommandGuide("Changes a step's name, params or enabled flag and keeps its action, start flag and links; it can enable a step but not disable one. Params replace the step's parameters as a whole, so read them with `workflows_step_get` first; to change which step runs next, use `workflows_step_link`.")]
+[CommandGuide("Changes a step's name, params or enabled flag and keeps its action, start flag and links. Params replace the step's parameters as a whole, so read them with `workflows_step_get` first; to change which step runs next, use `workflows_step_link`, except for a Switch's cases and a Loop's first step inside, which are params (`step_key`).")]
 public class WorkflowsStepUpdateCommand : BaseCommand<WorkflowStepUpdateSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, WorkflowStepUpdateSettings settings)
@@ -452,7 +452,7 @@ public class WorkflowStepAddSettings : CommandSettings
     public string? Name { get; set; }
 
     [CommandOption("--action <ACTION>")]
-    [Description("Action type: ReadData, CreateData, UpdateData, UpsertData, DeleteData, CallAnApi, RunScript, Condition, SendAnEmail, SendACommand, SendPushNotification, AdjustBalance, FileHandler, Integration (for Integration, prefer 'integration-add')")]
+    [Description("Action type: ReadData, CreateData, UpdateData, UpsertData, DeleteData, CallAnApi, RunScript, Condition, SendAnEmail, SendACommand, SendPushNotification, AdjustBalance, FileHandler, Switch, Loop, RunWorkflow, Integration (for Integration, prefer 'integration-add')")]
     public string Action { get; set; } = "RunScript";
 
     [CommandOption("--params <JSON>")]
@@ -464,11 +464,11 @@ public class WorkflowStepAddSettings : CommandSettings
     public bool IsStartStep { get; set; }
 
     [CommandOption("--enabled")]
-    [Description("Enable step immediately")]
-    public bool Enabled { get; set; } = true;
+    [Description("Whether the step is on (default), or off with --enabled=false")]
+    public bool? Enabled { get; set; }
 }
 
-[CommandGuide("Params are the action's settings as JSON, e.g. {\"script\":\"return {}\"} for RunScript or {\"entity\":\"orders\",\"data\":{...}} for CreateData. The new step is unlinked: set start on the workflow's first step and chain the rest with `workflows_step_link`. For FileHandler or Integration steps, `workflows_file_handler_add` and `workflows_integration_add` build the params for you.")]
+[CommandGuide("Params are the action's settings as JSON, e.g. {\"script\":\"return {}\"} for RunScript or {\"entity\":\"orders\",\"data\":{...}} for CreateData. A Switch takes {\"value\":\"{{ ... }}\",\"cases\":[{\"value\":\"gold\",\"step_key\":\"thank\"}]} and follows on_success when no case matches; a Loop takes {\"items\":\"{{ ... }}\",\"item_name\":\"order\",\"step_key\":\"first_step_inside\"}, gives the steps inside each item as {{ $anythink.steps.order }}, and follows on_success once the list ends; RunWorkflow takes {\"workflow_id\":12,\"payload\":\"{...}\"}. Add the steps a step_key names first. The new step is unlinked: set start on the workflow's first step and chain the rest with `workflows_step_link`. For FileHandler or Integration steps, `workflows_file_handler_add` and `workflows_integration_add` build the params for you.")]
 public class WorkflowsStepAddCommand : BaseCommand<WorkflowStepAddSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, WorkflowStepAddSettings settings)
@@ -494,7 +494,7 @@ public class WorkflowsStepAddCommand : BaseCommand<WorkflowStepAddSettings>
                             settings.Key,
                             settings.Name ?? settings.Key,
                             settings.Action,
-                            settings.Enabled,
+                            settings.Enabled ?? true,
                             settings.IsStartStep,
                             null,
                             parameters
@@ -1078,6 +1078,19 @@ public class WorkflowsSeedCommand : BaseCommand<WorkflowsSeedSettings>
         {
             var client = GetClient();
 
+            List<Workflow>? existing = null;
+            foreach (var s in spec.Steps.Where(s => s.Action == "RunWorkflow"))
+            {
+                if (s.Parameters is not { ValueKind: System.Text.Json.JsonValueKind.Object } given || !given.TryGetProperty("workflow", out var name) || name.GetString() == spec.Name) continue;
+                existing ??= await client.GetWorkflowsAsync();
+                if (existing.Find(w => w.Name == name.GetString()) is not { } target)
+                {
+                    Renderer.Error($"Step '{s.Key}' runs the workflow '{name}', which isn't in this project. Seed that one first.");
+                    return 1;
+                }
+                s.Parameters = WorkflowStepSettings.WithWorkflowId(given, target.Id);
+            }
+
             Workflow? wf = null;
             await AnsiConsole.Status()
                 .Spinner(Spinner.Known.Dots)
@@ -1091,13 +1104,10 @@ public class WorkflowsSeedCommand : BaseCommand<WorkflowsSeedSettings>
             var keyToId = new Dictionary<string, int>();
             foreach (var s in spec.Steps)
             {
-                System.Text.Json.JsonElement? parameters = null;
-                if (s.Parameters is not null)
-                {
-                    var paramJson = System.Text.Json.JsonSerializer.Serialize(s.Parameters);
-                    parameters = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(paramJson);
-                    parameters = WorkflowStepParameterNormalizer.Normalize(s.Action ?? "", parameters.Value);
-                }
+                if (s.Action == "RunWorkflow" && s.Parameters is { ValueKind: System.Text.Json.JsonValueKind.Object } runs && runs.TryGetProperty("workflow", out _))
+                    s.Parameters = WorkflowStepSettings.WithWorkflowId(runs, wf!.Id);
+                if (s.Parameters is { } given)
+                    s.Parameters = WorkflowStepParameterNormalizer.Normalize(s.Action ?? "", given);
 
                 WorkflowStep? step = null;
                 await AnsiConsole.Status()
@@ -1112,7 +1122,7 @@ public class WorkflowsSeedCommand : BaseCommand<WorkflowsSeedSettings>
                                 s.Enabled,
                                 s.IsStartStep,
                                 s.Description,
-                                parameters));
+                                WorkflowStepSettings.WithoutStepKeys(s.Action, s.Parameters)));
                     });
                 keyToId[s.Key ?? ""] = step!.Id;
                 Renderer.Success($"  Step [#F97316]{Markup.Escape(step.Key)}[/] (id: {step.Id}) added.");
@@ -1121,8 +1131,15 @@ public class WorkflowsSeedCommand : BaseCommand<WorkflowsSeedSettings>
             // Resolve key→id for on_success / on_failure and patch each step.
             foreach (var s in spec.Steps)
             {
-                if (string.IsNullOrEmpty(s.OnSuccess) && string.IsNullOrEmpty(s.OnFailure)) continue;
+                var leadsTo = WorkflowStepSettings.StepKeys(s.Action, s.Parameters);
+                if (string.IsNullOrEmpty(s.OnSuccess) && string.IsNullOrEmpty(s.OnFailure) && leadsTo.Count == 0) continue;
                 if (!keyToId.TryGetValue(s.Key ?? "", out var stepId)) continue;
+
+                if (leadsTo.Find(key => !keyToId.ContainsKey(key)) is { } missing)
+                {
+                    Renderer.Error($"Step '{s.Key}' leads to unknown step '{missing}'");
+                    return 1;
+                }
 
                 int? successId = null, failureId = null;
                 if (!string.IsNullOrEmpty(s.OnSuccess))
@@ -1157,8 +1174,8 @@ public class WorkflowsSeedCommand : BaseCommand<WorkflowsSeedSettings>
                     ["on_success_step_id"] = successId ?? freshStep.OnSuccessStepId,
                     ["on_failure_step_id"] = failureId ?? freshStep.OnFailureStepId,
                 };
-                if (freshStep.Parameters.HasValue)
-                    body["parameters"] = freshStep.Parameters.Value;
+                if ((leadsTo.Count > 0 ? s.Parameters : freshStep.Parameters) is { } settled)
+                    body["parameters"] = settled;
 
                 await client.UpdateWorkflowStepFullAsync(wf.Id, stepId, body);
             }
@@ -1205,7 +1222,7 @@ class WorkflowSeedStep
     [System.Text.Json.Serialization.JsonPropertyName("action")] public string? Action { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("is_start_step")] public bool IsStartStep { get; set; }
-    [System.Text.Json.Serialization.JsonPropertyName("parameters")] public object? Parameters { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("parameters")] public System.Text.Json.JsonElement? Parameters { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("on_success")] public string? OnSuccess { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("on_failure")] public string? OnFailure { get; set; }
 }
@@ -1223,7 +1240,7 @@ public class WorkflowsExportSettings : CommandSettings
     public string? Output { get; set; }
 }
 
-[CommandGuide("Gives the workflow's definition as JSON with no ids: its triggers, and its steps with their parameters, linked by step key through on_success/on_failure. Use it to back up or copy a workflow; for the ids the step tools need, use `workflows_get`.")]
+[CommandGuide("Gives the workflow's definition as JSON with no ids: its triggers, and its steps with their parameters, linked by step key through on_success/on_failure; a step that runs another workflow names it. Use it to back up or copy a workflow; for the ids the step tools need, use `workflows_get`.")]
 public class WorkflowsExportCommand : BaseCommand<WorkflowsExportSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, WorkflowsExportSettings settings)
@@ -1232,13 +1249,15 @@ public class WorkflowsExportCommand : BaseCommand<WorkflowsExportSettings>
         {
             var client = GetClient();
             string raw = "";
+            List<Workflow> others = [];
             await AnsiConsole.Status().Spinner(Spinner.Known.Dots)
                 .StartAsync(Renderer.Status($"Fetching workflow {settings.Id}..."), async _ =>
                 {
                     raw = await client.GetWorkflowRawAsync(settings.Id);
+                    if (raw.Contains("RunWorkflow")) others = await client.GetWorkflowsAsync();
                 });
 
-            var json = TransformExport(raw);
+            var json = TransformExport(raw, others);
 
             if (string.IsNullOrEmpty(settings.Output))
             {
@@ -1259,7 +1278,7 @@ public class WorkflowsExportCommand : BaseCommand<WorkflowsExportSettings>
         }
     }
 
-    public static string TransformExport(string rawWorkflowJson) => WorkflowJson.ForExport(rawWorkflowJson);
+    public static string TransformExport(string rawWorkflowJson, List<Workflow>? others = null) => WorkflowJson.ForExport(rawWorkflowJson, others ?? []);
 }
 
 // ── workflows steps link ─────────────────────────────────────────────────────
@@ -1362,7 +1381,7 @@ public class WorkflowStepDeleteSettings : CommandSettings
     public bool Yes { get; set; }
 }
 
-[CommandGuide("The API refuses to delete a step that other steps still point to through on_success or on_failure, so re-point those with `workflows_step_link` first. Deleting the start step leaves the workflow with no entry point until a new step is added with start.")]
+[CommandGuide("The API refuses to delete a step that others still point to. Re-point on_success and on_failure with `workflows_step_link`, and a Switch's cases or a Loop's first step with `workflows_step_update`. Deleting the start step leaves the workflow with no entry point until a new step is added with start.")]
 public class WorkflowsStepDeleteCommand : BaseCommand<WorkflowStepDeleteSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, WorkflowStepDeleteSettings settings)
@@ -1391,7 +1410,7 @@ public class WorkflowsStepDeleteCommand : BaseCommand<WorkflowStepDeleteSettings
             // Steps that link TO the one we're deleting. The API rejects the delete with a
             // FK violation if any of these exist — re-link them (or delete them) first.
             inboundLinks = (wf.Steps ?? [])
-                .Where(s => s.OnSuccessStepId == settings.StepId || s.OnFailureStepId == settings.StepId)
+                .Where(s => DescribeLink(s, step) != "")
                 .ToList();
 
             if (!settings.Yes)
@@ -1407,7 +1426,7 @@ public class WorkflowsStepDeleteCommand : BaseCommand<WorkflowStepDeleteSettings
                 {
                     AnsiConsole.MarkupLine("[yellow]Warning:[/] these steps link to this one and the API will reject the delete until they are re-linked:");
                     foreach (var link in inboundLinks)
-                        AnsiConsole.MarkupLine($"  [yellow]•[/] step [bold]{link.Id}[/] ({Markup.Escape(link.Key)}) — {Markup.Escape(DescribeLink(link, settings.StepId))}");
+                        AnsiConsole.MarkupLine($"  [yellow]•[/] step [bold]{link.Id}[/] ({Markup.Escape(link.Key)}) — {Markup.Escape(DescribeLink(link, step))}");
                 }
 
                 if (!AnsiConsole.Confirm("[red]Delete this step?[/]", defaultValue: false))
@@ -1448,11 +1467,12 @@ public class WorkflowsStepDeleteCommand : BaseCommand<WorkflowStepDeleteSettings
         }
     }
 
-    private static string DescribeLink(WorkflowStep link, int targetId)
+    private static string DescribeLink(WorkflowStep link, WorkflowStep target)
     {
         var via = new List<string>();
-        if (link.OnSuccessStepId == targetId) via.Add("on_success");
-        if (link.OnFailureStepId == targetId) via.Add("on_failure");
+        if (link.OnSuccessStepId == target.Id) via.Add("on_success");
+        if (link.OnFailureStepId == target.Id) via.Add("on_failure");
+        if (WorkflowStepSettings.StepKeys(link.Action, link.Parameters).Contains(target.Key)) via.Add(link.Action == "Loop" ? "first step inside" : "case");
         return string.Join(" + ", via);
     }
 }
@@ -1522,8 +1542,8 @@ public class WorkflowFileHandlerAddSettings : CommandSettings
     public bool IsStartStep { get; set; }
 
     [CommandOption("--enabled")]
-    [Description("Enable step immediately")]
-    public bool Enabled { get; set; }
+    [Description("Whether the step is on (default), or off with --enabled=false")]
+    public bool? Enabled { get; set; }
 
     [CommandOption("--on-success <STEP_ID>")]
     [Description("Step ID to execute on success")]
@@ -1627,7 +1647,7 @@ public class WorkflowsFileHandlerAddCommand : BaseCommand<WorkflowFileHandlerAdd
                             settings.Key,
                             settings.Name ?? settings.Key,
                             "FileHandler",
-                            settings.Enabled,
+                            settings.Enabled ?? true,
                             settings.IsStartStep,
                             null,
                             parameters
@@ -1718,8 +1738,8 @@ public class WorkflowIntegrationAddSettings : CommandSettings
     public bool IsStartStep { get; set; }
 
     [CommandOption("--enabled")]
-    [Description("Enable step immediately")]
-    public bool Enabled { get; set; }
+    [Description("Whether the step is on (default), or off with --enabled=false")]
+    public bool? Enabled { get; set; }
 
     [CommandOption("--on-success <STEP_ID>")]
     [Description("Step ID to execute on success")]
@@ -1758,7 +1778,7 @@ public class WorkflowsIntegrationAddCommand : BaseCommand<WorkflowIntegrationAdd
                             settings.Key,
                             settings.Name ?? settings.Key,
                             "Integration",
-                            settings.Enabled,
+                            settings.Enabled ?? true,
                             settings.IsStartStep,
                             null,
                             parameters

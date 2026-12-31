@@ -416,6 +416,7 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
                         .Select(w => w.Name)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+                    var copied = new List<(int Id, Workflow Source)>();
                     foreach (var wf in srcFull.OrderBy(w => w.Name))
                     {
                         if (dstWfNames.Contains(wf.Name))
@@ -454,10 +455,15 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
 
                         workflowsCreated.Value++;
 
-                        await CopyWorkflowStepsAsync(dstClient, created.Id, wf, errors);
-
+                        copied.Add((created.Id, wf));
+                        if (!RunsAnother(wf)) await CopyWorkflowStepsAsync(dstClient, created.Id, wf, errors);
                         wfTask.Increment(1);
                     }
+
+                    // These wait until every workflow exists, as one can run another that is copied after it.
+                    var workflowIds = WorkflowIds(copied, srcFull, dstWorkflows);
+                    foreach (var (id, wf) in copied.Where(c => RunsAnother(c.Source)))
+                        await CopyWorkflowStepsAsync(dstClient, id, wf, errors, workflowIds);
 
                     wfTask.Value = wfTask.MaxValue;
                 }
@@ -1195,14 +1201,33 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
     internal static TenantSettingsDto? BuildDestinationSettings(TenantSettingsDto? source, int? remappedDefaultRoleId)
         => source is null ? null : source with { DefaultRoleId = remappedDefaultRoleId };
 
+    private static bool RunsAnother(Workflow workflow) => workflow.Steps?.Exists(s => s.Action == "RunWorkflow") == true;
+
+    internal static Dictionary<int, int> WorkflowIds(List<(int Id, Workflow Source)> copied, List<Workflow> src, List<Workflow> dst)
+    {
+        var ids = copied.ToDictionary(c => c.Source.Id, c => c.Id);
+        foreach (var wf in src)
+            if (dst.Find(w => w.Name.Equals(wf.Name, StringComparison.OrdinalIgnoreCase)) is { } there) ids.TryAdd(wf.Id, there.Id);
+        return ids;
+    }
+
     internal static async Task CopyWorkflowStepsAsync(
-        AnythinkClient dstClient, int dstWorkflowId, Workflow src, List<string> errors)
+        AnythinkClient dstClient, int dstWorkflowId, Workflow src, List<string> errors, Dictionary<int, int>? workflowIds = null)
     {
         var steps = src.Steps ?? [];
         if (steps.Count == 0) return;
 
         var stepIdMap = new Dictionary<int, int>();
-        var ordered = steps.OrderByDescending(s => s.IsStartStep).ToList();
+        var ordered = new List<WorkflowStep>();
+        foreach (var step in steps.OrderByDescending(s => s.IsStartStep))
+        {
+            if (step.Action != "RunWorkflow" || step.Parameters is not { } given)
+                ordered.Add(step);
+            else if (given.TryGetProperty("workflow_id", out var runs) && runs.TryGetInt32(out var srcId) && workflowIds?.TryGetValue(srcId, out var dstId) == true)
+                ordered.Add(step with { Parameters = WorkflowStepSettings.WithWorkflowId(given, dstId) });
+            else
+                errors.Add($"Step '{step.Name}' in workflow '{src.Name}' runs a workflow that wasn't copied, so the step was left out");
+        }
 
         foreach (var step in ordered)
         {
@@ -1210,7 +1235,7 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
             {
                 var cs = await dstClient.AddWorkflowStepAsync(dstWorkflowId,
                     new CreateWorkflowStepRequest(step.Key, step.Name, step.Action,
-                        step.Enabled, step.IsStartStep, step.Description, step.Parameters));
+                        step.Enabled, step.IsStartStep, step.Description, WorkflowStepSettings.WithoutStepKeys(step.Action, step.Parameters)));
                 stepIdMap[step.Id] = cs.Id;
             }
             catch (AnythinkException ex)
@@ -1219,9 +1244,10 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
             }
         }
 
+        var copiedKeys = ordered.Where(s => stepIdMap.ContainsKey(s.Id)).Select(s => s.Key).ToArray();
         foreach (var step in ordered)
         {
-            if (step.OnSuccessStepId == null && step.OnFailureStepId == null) continue;
+            if (step.OnSuccessStepId == null && step.OnFailureStepId == null && WorkflowStepSettings.StepKeys(step.Action, step.Parameters).Count == 0) continue;
             if (!stepIdMap.TryGetValue(step.Id, out var dstStepId)) continue;
             int? dstSuccess = step.OnSuccessStepId.HasValue && stepIdMap.TryGetValue(step.OnSuccessStepId.Value, out var s) ? s : null;
             int? dstFailure = step.OnFailureStepId.HasValue && stepIdMap.TryGetValue(step.OnFailureStepId.Value, out var f) ? f : null;
@@ -1229,7 +1255,7 @@ public class MigrateCommand : BaseCommand<MigrateSettings>
             {
                 await dstClient.UpdateWorkflowStepFullAsync(dstWorkflowId, dstStepId,
                     new UpdateWorkflowStepRequest(step.Name, step.Description, step.Enabled, step.Action,
-                        step.Parameters, step.IsStartStep, dstSuccess, dstFailure));
+                        WorkflowStepSettings.WithoutStepKeys(step.Action, step.Parameters, copiedKeys), step.IsStartStep, dstSuccess, dstFailure));
             }
             catch (AnythinkException ex)
             {
